@@ -1,0 +1,20 @@
+# Local / OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets / local backups (never commit personal data or tokens!)
+.env
+.env.*
+*.bak
+personal-work-logger-backup-*.json
+events-*.csv
+sessions-*.csv
+projects-*.csv
+work-report-*.md
+work-report-*.csv
+work-report-*.json
+
+# Clasp local auth / project binding
+.clasprc.json
+.clasp.json

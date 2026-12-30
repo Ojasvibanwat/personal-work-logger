@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Personal Work Logger — Automated Test Suite</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 24px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    .summary { padding: 14px 18px; border-radius: 10px; font-weight: 700; margin-bottom: 16px; }
+    .summary.pass { background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; }
+    .summary.fail { background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+    .row { padding: 9px 12px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; gap: 12px; background: #fff; }
+    .badge { font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+    .ok { background: #d1fae5; color: #065f46; }
+    .err { background: #fee2e2; color: #991b1b; }
+    pre { font-size: 0.8rem; white-space: pre-wrap; color: #991b1b; margin: 4px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>Personal Work Logger — Automated Test Suite</h1>
+  <div id="summary" class="summary">Running tests...</div>
+  <div id="results"></div>
+
+  <!-- Minimal faithful Google Apps Script V8 runtime mocks -->
+  <script>
+    // Pure-JS SHA-256 (sync, matches GAS Utilities.computeDigest return range -128..127)
+    function sha256Bytes(str) {
+      var utf8 = unescape(encodeURIComponent(str));
+      var words = [];
+      for (var i = 0; i < utf8.length; i++) {
+        words[i >> 2] |= (utf8.charCodeAt(i) & 0xff) << (24 - (i % 4) * 8);
+      }
+      var bitLen = utf8.length * 8;
+      words[bitLen >> 5] |= 0x80 << (24 - bitLen % 32);
+      words[((bitLen + 64 >> 9) << 4) + 15] = bitLen;
+
+      var K = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+      ];
+      var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+      function ror(n, b) { return (n >>> b) | (n << (32 - b)); }
+
+      for (var off = 0; off < words.length; off += 16) {
+        var W = new Array(64);
+        for (var t = 0; t < 16; t++) W[t] = words[off + t] | 0;
+        for (var t2 = 16; t2 < 64; t2++) {
+          var s0 = ror(W[t2 - 15], 7) ^ ror(W[t2 - 15], 18) ^ (W[t2 - 15] >>> 3);
+          var s1 = ror(W[t2 - 2], 17) ^ ror(W[t2 - 2], 19) ^ (W[t2 - 2] >>> 10);
+          W[t2] = (W[t2 - 16] + s0 + W[t2 - 7] + s1) | 0;
+        }
+        var a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+        for (var j = 0; j < 64; j++) {
+          var S1 = ror(e, 6) ^ ror(e, 11) ^ ror(e, 25);
+          var ch = (e & f) ^ ((~e) & g);
+          var t1 = (h + S1 + ch + K[j] + W[j]) | 0;
+          var S0 = ror(a, 2) ^ ror(a, 13) ^ ror(a, 22);
+          var maj = (a & b) ^ (a & c) ^ (b & c);
+          var temp2 = (S0 + maj) | 0;
+          h=g; g=f; f=e; e=(d + t1)|0; d=c; c=b; b=a; a=(t1 + temp2)|0;
+        }
+        H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0;
+        H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0; H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
+      }
+      var out = [];
+      for (var k = 0; k < 8; k++) {
+        for (var sh = 24; sh >= 0; sh -= 8) {
+          var byte = (H[k] >>> sh) & 0xff;
+          out.push(byte > 127 ? byte - 256 : byte);
+        }
+      }
+      return out;
+    }
+
+    function tzParts(dateObj, tz) {
+      var fmt = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hourCycle: 'h23'
+      });
+      var parts = {};
+      fmt.formatToParts(dateObj).forEach(function (p) { parts[p.type] = p.value; });
+      return parts;
+    }
+
+    // Solve local wall clock in IANA tz -> UTC Date (accurate across DST)
+    function parseInTz(str, tz) {
+      var m = str.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+      if (!m) return new Date(NaN);
+      var targetUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+      var guess = targetUtc;
+      for (var i = 0; i < 4; i++) {
+        var p = tzParts(new Date(guess), tz);
+        var renderedAsUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+        var diff = targetUtc - renderedAsUtc;
+        if (diff === 0) break;
+        guess += diff;
+      }
+      return new Date(guess);
+    }
+
+    var _uuidSeq = 1;
+    var _sentTelegram = [];
+
+    window.Utilities = {
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      Charset: { UTF_8: 'UTF_8' },
+      computeDigest: function (alg, text) { return sha256Bytes(String(text)); },
+      getUuid: function () { return '00000000-0000-4000-8000-' + String(_uuidSeq++).padStart(12, '0'); },
+      formatDate: function (dateObj, tz, pattern) {
+        var p = tzParts(dateObj, tz);
+        return pattern
+          .replace('yyyy', p.year)
+          .replace('MM', p.month)
+          .replace('dd', p.day)
+          .replace('HH', p.hour)
+          .replace('mm', p.minute)
+          .replace('ss', p.second);
+      },
+      parseDate: function (str, tz) { return parseInTz(str, tz); }
+    };
+
+    window.Logger = { log: function () {} };
+    window.ContentService = {
+      MimeType: { TEXT: 'text/plain' },
+      createTextOutput: function (txt) {
+        return { text: txt, setMimeType: function () { return this; } };
+      }
+    };
+    window.UrlFetchApp = {
+      fetch: function (url, opts) {
+        _sentTelegram.push({ url: url, opts: opts });
+        return { getResponseCode: function () { return 200; }, getContentText: function () { return '{"ok":true}'; } };
+      }
+    };
+    window.LockService = {
+      getScriptLock: function () {
+        return { tryLock: function () { return true; }, releaseLock: function () {} };
+      }
+    };
+  </script>
+
+  <!-- Load real backend code directly -->
+  <script src="../Code.gs"></script>
+
+  <script>
+    (function () {
+      var results = [];
+      function check(name, fn) {
+        try {
+          var detail = fn();
+          results.push({ name: name, passed: true, detail: detail || 'OK' });
+        } catch (err) {
+          results.push({ name: name, passed: false, detail: err && err.message ? err.message : String(err) });
+        }
+      }
+      function eq(actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error((msg ? msg + ': ' : '') + 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+        }
+      }
+      function ok(cond, msg) {
+        if (!cond) throw new Error(msg || 'Condition failed');
+      }
+
+      function resetEnv(startIso) {
+        var nowMs = new Date(startIso || '2026-12-30T03:30:00.000Z').getTime(); // 09:00 IST
+        var cacheMem = {};
+        _sentTelegram = [];
+        _TEST_ADAPTER_ = {
+          skipLock: false,
+          now: function () { return nowMs; },
+          setNow: function (iso) { nowMs = new Date(iso).getTime(); },
+          props: {
+            SPREADSHEET_ID: 'MOCK_SHEET_123',
+            TELEGRAM_BOT_TOKEN: '123456:TEST_FAKE_BOT_TOKEN_FOR_UNIT_TESTS',
+            TELEGRAM_WEBHOOK_SECRET: 'super-high-entropy-secret-abcdef1234567890',
+            TELEGRAM_ALLOWED_USER_IDS: '987654321',
+            WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbTest/exec',
+            APP_PASSPHRASE_HASH: hashPassphrase_('StrongWorkPass#2026')
+          },
+          cache: {
+            get: function (k) { return Object.prototype.hasOwnProperty.call(cacheMem, k) ? cacheMem[k] : null; },
+            put: function (k, v) { cacheMem[k] = String(v); },
+            remove: function (k) { delete cacheMem[k]; }
+          },
+          store: { Events: [], Sessions: [], Projects: [], Settings: [] }
+        };
+        ensureSchema_();
+        return _TEST_ADAPTER_;
+      }
+
+      // First run the built-in Code.gs self-test suite!
+      check('0. Built-in Code.gs runSelfTests()', function () {
+        var res = runSelfTests();
+        if (res.failed > 0) {
+          var failedNames = res.results.filter(function (r) { return !r.passed; }).map(function (r) { return r.name + ' (' + r.detail + ')'; }).join('; ');
+          throw new Error(failedNames);
+        }
+        return res.passed + '/' + res.total + ' passed';
+      });
+
+      // Test 1: Start session (all explicit & NL triggers)
+      check('1. Start session (web button, explicit, NL, /workstart)', function () {
+        var env = resetEnv('2026-12-30T03:30:00.000Z');
+        var r = processMessage_('Beginning my work session', 'web');
+        ok(r.ok && r.session.Status === 'OPEN', 'NL start should open session');
+        eq(r.session.StartTimestamp, '2026-12-30T03:30:00.000Z');
+        eq(parseMessage_('/workstart Alpha App', 'telegram').projectName, 'Alpha App');
+        eq(parseMessage_('Start session', 'web').type, 'START_SESSION');
+        eq(parseMessage_('Starting work.', 'web').type, 'START_SESSION');
+      });
+
+      // Test 2: Activity updates & conservative NL parsing
+      check('2. Post multiple activities & keep ambiguous text as ACTIVITY', function () {
+        var env = resetEnv('2026-12-30T03:30:00.000Z');
+        processMessage_('/workstart', 'web');
+        var ambig = [
+          'Thinking about starting work on billing module',
+          'Almost done for today with QA checklist',
+          'Read docs about finished for now patterns',
+          'Fixed navbar spacing on mobile'
+        ];
+        ambig.forEach(function (msg, idx) {
+          env.setNow('2026-12-30T03:' + String(35 + idx * 5) + ':00.000Z');
+          var r = processMessage_(msg, 'web');
+          eq(r.event.ParsedEventType, 'ACTIVITY', 'Message should stay ACTIVITY: ' + msg);
+          eq(r.event.OriginalMessage, msg, 'Original message must be preserved verbatim');
+        });
+        eq(readTable_('Events').length, 5);
+      });
+
+      // Test 3 & 4: End session & exact duration (breaks excluded!)
+      check('3 & 4. End session & exact duration (breaks excluded)', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z'); // 09:30 IST
+        processMessage_('Start session', 'web');
+        env.setNow('2026-12-30T05:15:30.000Z'); // 10:45:30 IST (+1h15m30s = 4530s)
+        var end1 = processMessage_('Finished for now', 'web');
+        eq(end1.session.DurationSeconds, 4530);
+        eq(end1.session.DisplayDuration, '1h 15m 30s');
+
+        // 2-hour break MUST NOT count
+        env.setNow('2026-12-30T07:15:30.000Z');
+        processMessage_('/workstart', 'telegram');
+        env.setNow('2026-12-30T08:15:45.000Z'); // +1h00m15s = 3615s
+        var end2 = processMessage_('/end wrapped up QA', 'telegram');
+        eq(end2.session.DurationSeconds, 3615);
+
+        var rep = buildReportData_({ type: 'daily', date: '2026-12-30' });
+        eq(rep.totals.closedSeconds, 4530 + 3615);
+        eq(rep.totals.closedSessions, 2);
+      });
+
+      // Test 5: Prevent duplicate starts
+      check('5. Prevent simultaneous duplicate open sessions', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var s1 = processMessage_('Start session', 'web');
+        var s2 = processMessage_('/workstart', 'telegram');
+        var s3 = processMessage_('Starting work', 'web');
+        ok(s2.ignored && s3.ignored, 'Duplicate starts must be ignored');
+        eq(readTable_('Sessions').length, 1);
+        eq(s2.session.SessionId, s1.session.SessionId);
+      });
+
+      // Test 6: End without open session
+      check('6. Handle end command with no open session', function () {
+        resetEnv('2026-12-30T04:00:00.000Z');
+        var r = processMessage_('Stopping work', 'telegram');
+        ok(r.ignored, 'Should mark ignored');
+        eq(r.event.ParsedEventType, 'END_WITHOUT_OPEN_SESSION');
+        ok(r.reply.toLowerCase().indexOf('no open') !== -1, 'Should explain no open session');
+      });
+
+      // Test 7: Project creation, dedup, rename, active attribution, event correction
+      check('7. Projects: dedup, rename, switch & append-only event correction', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var loginRes = login('StrongWorkPass#2026');
+        var p1 = createProject(loginRes.authToken, { name: '  Web   App  ', description: 'Main app' });
+        ok(p1.ok);
+        var dup = createProject(loginRes.authToken, { name: 'web app' });
+        eq(dup.ok, false);
+        eq(dup.code, 'DUPLICATE_PROJECT');
+
+        processMessage_('/workstart WEB APP', 'web');
+        var act = processMessage_('Built header nav', 'web');
+        eq(act.event.ProjectId, p1.project.ProjectId);
+
+        // Rename project preserves historical link
+        var ren = renameProject(loginRes.authToken, { projectId: p1.project.ProjectId, name: 'Marketing Site' });
+        ok(ren.ok);
+
+        // Create second project and reassign activity WITHOUT modifying original Events row
+        var p2 = createProject(loginRes.authToken, { name: 'Internal Ops' });
+        var corr = updateActivityProject(loginRes.authToken, {
+          eventId: act.event.EventId,
+          projectId: p2.project.ProjectId,
+          reason: 'Belonged to Internal Ops'
+        });
+        ok(corr.ok);
+
+        var rawAct = readTable_('Events').find(function (e) { return e.EventId === act.event.EventId; });
+        eq(rawAct.ProjectId, p1.project.ProjectId, 'Original append-only Event row must remain untouched');
+
+        var dash = getDashboardState(loginRes.authToken);
+        var tlAct = dash.timeline.find(function (e) { return e.eventId === act.event.EventId; });
+        eq(tlAct.projectId, p2.project.ProjectId, 'Effective view must reflect reassigned project');
+        ok(tlAct.projectCorrected, 'Should mark corrected flag');
+      });
+
+      // Test 8: Forgotten open session (overnight + threshold)
+      check('8. Detect overnight & long sessions -> NEEDS_REVIEW (never auto-close)', function () {
+        var env = resetEnv('2026-12-30T10:00:00.000Z'); // 15:30 IST
+        var s = processMessage_('/workstart', 'web');
+        env.setNow('2026-12-30T22:30:00.000Z'); // 2026-12-31 04:00 IST (>12h & crossed midnight!)
+        var flagged = checkAndFlagStaleSessions_(nowDate_(), getSettingsMap_());
+        eq(flagged.length, 1);
+        var row = readTable_('Sessions')[0];
+        eq(row.Status, 'NEEDS_REVIEW');
+        eq(row.EndTimestamp, '', 'Must NEVER silently close a session');
+        // Second check must NOT duplicate SYSTEM_REVIEW_FLAG
+        var flagged2 = checkAndFlagStaleSessions_(nowDate_(), getSettingsMap_());
+        eq(flagged2.length, 0);
+        // Must block new start until resolved
+        var blockedStart = processMessage_('Start session', 'web');
+        ok(blockedStart.ignored && blockedStart.session.SessionId === s.session.SessionId);
+      });
+
+      // Test 9: Correct timestamps & add forgotten session
+      check('9. Correct timestamps & add forgotten manual session with audit trail', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var loginRes = login('StrongWorkPass#2026');
+        var s = processMessage_('Start session', 'web').session;
+        env.setNow('2026-12-30T06:00:00.000Z');
+        processMessage_('End session', 'web');
+
+        var c = saveSessionCorrection(loginRes.authToken, {
+          sessionId: s.SessionId,
+          startDate: '2026-12-30', startTime: '09:00',
+          endDate: '2026-12-30', endTime: '11:30',
+          reason: 'Adjusted to actual start time'
+        });
+        ok(c.ok);
+        eq(c.session.DurationSeconds, 9000);
+        eq(JSON.parse(c.session.CorrectionHistory).length, 1);
+
+        var added = addManualSession(loginRes.authToken, {
+          startDate: '2026-12-29', startTime: '14:00',
+          endDate: '2026-12-29', endTime: '15:15',
+          notes: 'Offline planning',
+          reason: 'Forgot phone'
+        });
+        ok(added.ok);
+        eq(added.session.DurationSeconds, 4500);
+        eq(readTable_('Events').filter(function (e) { return e.ParsedEventType === 'CORRECTION'; }).length, 2);
+      });
+
+      // Test 10 & 11: Reports & Exports
+      check('10 & 11. Daily, Weekly (Mon-Sun), Monthly, Project, Custom reports & MD/CSV/JSON', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var tok = login('StrongWorkPass#2026').authToken;
+        processMessage_('/workstart Alpha', 'web');
+        processMessage_('Shipped invoice PDF fix', 'web');
+        env.setNow('2026-12-30T06:00:00.000Z');
+        processMessage_('/end', 'web');
+        // Unassigned activity outside any session
+        env.setNow('2026-12-30T07:00:00.000Z');
+        processMessage_('Quick email reply', 'telegram');
+
+        var daily = getReport(tok, { type: 'daily', date: '2026-12-30' });
+        ok(daily.ok);
+        eq(daily.report.totals.closedSeconds, 7200);
+        eq(daily.report.unassignedActivities.length, 1);
+        ok(daily.markdown.indexOf('Logged Facts') !== -1);
+        ok(daily.markdown.indexOf('Calculated Observations') !== -1);
+        ok(daily.markdown.indexOf('Shipped invoice PDF fix') !== -1);
+        ok(daily.csv.indexOf('UNASSIGNED_ACTIVITY') !== -1);
+        eq(JSON.parse(daily.json).totals.totalActivities, 2);
+
+        var weekly = getReport(tok, { type: 'weekly', date: '2026-12-30' });
+        eq(weekly.report.startDate, '2026-12-28'); // Monday
+        eq(weekly.report.endDate, '2027-01-03');   // Sunday
+
+        var monthly = getReport(tok, { type: 'monthly', month: '2026-12' });
+        eq(monthly.report.startDate, '2026-12-01');
+        eq(monthly.report.endDate, '2026-12-31');
+
+        var custom = getReport(tok, { type: 'custom', startDate: '2026-12-29', endDate: '2026-12-31' });
+        eq(custom.report.totals.closedSessions, 1);
+      });
+
+      // Test 12: Telegram idempotency & /start behavior
+      check('12. Telegram update_id idempotency & /start never starts session', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var sec = env.props.TELEGRAM_WEBHOOK_SECRET;
+        var resStart = handleTelegramWebhook_({
+          parameter: { secret: sec },
+          postData: { contents: JSON.stringify({ update_id: 1, message: { from: { id: 987654321 }, chat: { id: 987654321 }, text: '/start' } }) }
+        });
+        eq(resStart.status, 'PROCESSED');
+        eq(readTable_('Sessions').length, 0, '/start must NOT create a session');
+
+        var upd = {
+          parameter: { secret: sec },
+          postData: { contents: JSON.stringify({ update_id: 42, message: { from: { id: 987654321 }, chat: { id: 987654321 }, text: '/workstart' } }) }
+        };
+        var first = handleTelegramWebhook_(upd);
+        var dupCached = handleTelegramWebhook_(upd);
+        // Simulate cache wipe to test permanent sheet-level idempotency too!
+        env.cache.remove('tg_upd_42');
+        var dupPersisted = handleTelegramWebhook_(upd);
+        eq(first.status, 'PROCESSED');
+        eq(dupCached.status, 'DUPLICATE_CACHED');
+        eq(dupPersisted.status, 'DUPLICATE_PERSISTED');
+        eq(readTable_('Sessions').length, 1);
+      });
+
+      // Test 13: Reject unauthorized Telegram users & bad webhook secret
+      check('13. Reject wrong webhook secret & unauthorized Telegram user', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var badSecret = handleTelegramWebhook_({
+          parameter: { secret: 'wrong-secret-0000000000000' },
+          postData: { contents: JSON.stringify({ update_id: 10, message: { from: { id: 987654321 }, chat: { id: 987654321 }, text: '/status' } }) }
+        });
+        eq(badSecret.status, 'REJECTED_SECRET');
+
+        var stranger = handleTelegramWebhook_({
+          parameter: { secret: env.props.TELEGRAM_WEBHOOK_SECRET },
+          postData: { contents: JSON.stringify({ update_id: 11, message: { from: { id: 12345 }, chat: { id: 12345 }, text: '/summary' } }) }
+        });
+        eq(stranger.status, 'UNAUTHORIZED_USER');
+        var redEv = readTable_('Events').find(function (e) { return e.ParsedEventType === 'UNAUTHORIZED_TELEGRAM'; });
+        ok(redEv && redEv.OriginalMessage.indexOf('/summary') === -1, 'Unauthorized content must be redacted');
+        ok(_sentTelegram[_sentTelegram.length - 1].opts.payload.indexOf('Unauthorized') !== -1);
+      });
+
+      // Test 14: Dashboard auth, rate limiting, expiration & logout
+      check('14. Auth enforcement, rate limiting, expiry & logout revocation', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        eq(getDashboardState('bad-token').code, 'UNAUTHORIZED');
+        eq(submitMessage('bad-token', 'hi').code, 'UNAUTHORIZED');
+        eq(exportBackup('bad-token', 'json').code, 'UNAUTHORIZED');
+
+        // 5 failed attempts trigger lockout
+        for (var i = 0; i < 4; i++) {
+          eq(login('wrong-pass-' + i).code, 'INVALID_PASSPHRASE');
+        }
+        eq(login('wrong-pass-4').code, 'RATE_LIMITED');
+        eq(login('StrongWorkPass#2026').code, 'RATE_LIMITED', 'Must stay locked even with right passphrase');
+
+        // Advance 16 minutes -> lockout clears
+        env.setNow('2026-12-30T04:16:00.000Z');
+        var okLogin = login('StrongWorkPass#2026');
+        ok(okLogin.ok);
+        ok(getDashboardState(okLogin.authToken).ok);
+
+        // Logout immediately revokes token
+        logout(okLogin.authToken);
+        eq(getDashboardState(okLogin.authToken).code, 'UNAUTHORIZED');
+
+        // Expiration test (advance 13 hours)
+        var tok2 = login('StrongWorkPass#2026').authToken;
+        env.setNow('2026-12-30T18:00:00.000Z');
+        eq(getDashboardState(tok2).code, 'UNAUTHORIZED');
+      });
+
+      // Test 15: XSS escaping & CSV formula neutralization & secret redaction
+      check('15. Escape HTML XSS, neutralize CSV formulas & redact secrets', function () {
+        eq(escapeHtml_('<script>alert("xss")<\/script>'), '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
+        var c1 = escapeCsvCell_('=SUM(A1:A10)');
+        ok(c1 === "'=SUM(A1:A10)", 'Formula prefix = must be neutralized');
+        var c2 = escapeCsvCell_('+1+2');
+        ok(c2 === "'+1+2", 'Formula prefix + must be neutralized');
+        var red = redactSecrets_('Error hitting https://api.telegram.org/bot12345:AAZZzz/sendMessage?secret=MYSECRET');
+        ok(red.indexOf('AAZZzz') === -1 && red.indexOf('MYSECRET') === -1, 'Secrets must be redacted from logs');
+      });
+
+      // Test 16: Timezone boundary & DST handling
+      check('16. Timezone boundaries (IST midnight) & DST (America/New_York)', function () {
+        // 2026-12-30 18:29:59Z = 2026-12-30 23:59:59 IST
+        // 2026-12-30 18:30:01Z = 2026-12-31 00:00:01 IST
+        eq(getLocalParts_('2026-12-30T18:29:59.000Z', 'Asia/Kolkata').date, '2026-12-30');
+        eq(getLocalParts_('2026-12-30T18:30:01.000Z', 'Asia/Kolkata').date, '2026-12-31');
+
+        // DST: America/New_York summer EDT (UTC-4) vs winter EST (UTC-5)
+        var summerIso = parseLocalDateTimeToIso_('2026-07-15', '10:00', 'America/New_York');
+        var winterIso = parseLocalDateTimeToIso_('2026-01-15', '10:00', 'America/New_York');
+        eq(summerIso, '2026-07-15T14:00:00.000Z', 'EDT should be UTC-4');
+        eq(winterIso, '2026-01-15T15:00:00.000Z', 'EST should be UTC-5');
+      });
+
+      // Test 17: Diagnostics never leak secrets
+      check('17. Diagnostics & Settings never expose secret values', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var tok = login('StrongWorkPass#2026').authToken;
+        var s = JSON.stringify(getSettings(tok));
+        ok(s.indexOf(env.props.TELEGRAM_BOT_TOKEN) === -1, 'Bot token leaked!');
+        ok(s.indexOf(env.props.TELEGRAM_WEBHOOK_SECRET) === -1, 'Webhook secret leaked!');
+        ok(s.indexOf(env.props.APP_PASSPHRASE_HASH) === -1, 'Passphrase hash leaked!');
+      });
+
+      // Test 18: Strict GAS HtmlService doGet() meta tag & XFrameOptions audit
+      check('18. doGet() uses ONLY GAS-allowed addMetaTag names & valid XFrameOptions', function () {
+        var allowedMeta = { 'viewport': true, 'google-site-verification': true };
+        var captured = { title: '', metas: [], xframe: '' };
+        window.HtmlService = {
+          XFrameOptionsMode: { DEFAULT: 'DEFAULT', ALLOWALL: 'ALLOWALL' },
+          createTemplateFromFile: function (name) {
+            eq(name, 'Index');
+            return {
+              evaluate: function () {
+                var api = {
+                  setTitle: function (t) { captured.title = t; return api; },
+                  addMetaTag: function (n, c) {
+                    if (!allowedMeta[n]) {
+                      throw new Error('Exception: The meta tag you specified is not allowed in this context: ' + n);
+                    }
+                    captured.metas.push({ name: n, content: c });
+                    return api;
+                  },
+                  setXFrameOptionsMode: function (m) { captured.xframe = m; return api; }
+                };
+                return api;
+              }
+            };
+          }
+        };
+        doGet();
+        eq(captured.title, 'Personal Work Logger');
+        eq(captured.metas.length, 1);
+        eq(captured.metas[0].name, 'viewport');
+        eq(captured.xframe, 'DEFAULT');
+      });
+
+      // Test 19: LockService acquire/release balance (including on error)
+      check('19. LockService acquires and always releases on success and error', function () {
+        var locksAcquired = 0;
+        var locksReleased = 0;
+        var origLock = window.LockService;
+        window.LockService = {
+          getScriptLock: function () {
+            return {
+              tryLock: function () { locksAcquired++; return true; },
+              releaseLock: function () { locksReleased++; }
+            };
+          }
+        };
+        try {
+          var env = resetEnv('2026-12-30T04:00:00.000Z');
+          var tok = login('StrongWorkPass#2026').authToken;
+          processMessage_('Start session', 'web');
+          try {
+            correctSessionInternal_({ sessionId: 'NON_EXISTENT', reason: 'test' }, 'web', 'web');
+          } catch (e) {}
+          logout(tok);
+          ok(locksAcquired >= 4, 'Expected lock usage across login, message, correction, logout');
+          eq(locksAcquired, locksReleased, 'Every acquired lock must be released');
+        } finally {
+          window.LockService = origLock;
+        }
+      });
+
+      // Test 20: Partial endDate/endTime rejected in session correction
+      check('20. Reject partial End Date / End Time in session correction', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var tok = login('StrongWorkPass#2026').authToken;
+        var s = processMessage_('Start session', 'web').session;
+        var bad = saveSessionCorrection(tok, {
+          sessionId: s.SessionId,
+          startDate: '2026-12-30', startTime: '09:30',
+          endDate: '2026-12-30', endTime: '',
+          reason: 'Testing partial end input'
+        });
+        eq(bad.ok, false);
+        ok(bad.error.indexOf('both End Date and End Time') !== -1);
+      });
+
+      // Test 21: Full Backup JSON & CSV completeness + zero secrets
+      check('21. Full Backup JSON & CSV exports contain complete records & zero secrets', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var tok = login('StrongWorkPass#2026').authToken;
+        processMessage_('/workstart Project X', 'web');
+        processMessage_('Built export checker', 'telegram', { externalId: 'tg:777' });
+        env.setNow('2026-12-30T05:00:00.000Z');
+        processMessage_('/end', 'web');
+
+        var jsonExp = exportBackup(tok, 'json');
+        ok(jsonExp.ok);
+        ok(jsonExp.content.indexOf(env.props.TELEGRAM_BOT_TOKEN) === -1);
+        ok(jsonExp.content.indexOf(env.props.TELEGRAM_WEBHOOK_SECRET) === -1);
+        ok(jsonExp.content.indexOf(env.props.APP_PASSPHRASE_HASH) === -1);
+        var parsed = JSON.parse(jsonExp.content);
+        eq(parsed.tables.Events.length, 3);
+        eq(parsed.tables.Sessions.length, 1);
+        eq(parsed.tables.Projects.length, 1);
+        ok(parsed.tables.Settings.length >= 7);
+
+        var evCsv = exportBackup(tok, 'events_csv');
+        ok(evCsv.ok && evCsv.content.indexOf('Built export checker') !== -1);
+        var sesCsv = exportBackup(tok, 'sessions_csv');
+        ok(sesCsv.ok && sesCsv.content.indexOf('3600') !== -1);
+        var prjCsv = exportBackup(tok, 'projects_csv');
+        ok(prjCsv.ok && prjCsv.content.indexOf('Project X') !== -1);
+      });
+
+      // Test 22: doPost(e) uses zero HTTP headers and returns undefined (avoids GAS 302 redirect on Telegram)
+      check('22. doPost(e) works without headers & returns undefined to avoid 302', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var out1 = doPost({ parameter: {}, postData: { contents: '{}' } });
+        eq(out1, undefined);
+        var out2 = doPost({
+          parameter: { secret: env.props.TELEGRAM_WEBHOOK_SECRET },
+          postData: { contents: JSON.stringify({ update_id: 901, message: { from: { id: 987654321 }, chat: { id: 987654321 }, text: '/workstart Mobile' } }) }
+        });
+        eq(out2, undefined);
+        eq(readTable_('Sessions').length, 1);
+      });
+
+      // Render summary
+      var passed = results.filter(function (r) { return r.passed; }).length;
+      var failed = results.length - passed;
+      var sumEl = document.getElementById('summary');
+      sumEl.className = 'summary ' + (failed === 0 ? 'pass' : 'fail');
+      sumEl.textContent = 'RESULTS: ' + passed + '/' + results.length + ' PASSED, ' + failed + ' FAILED';
+
+      var resEl = document.getElementById('results');
+      results.forEach(function (r) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        var left = document.createElement('div');
+        left.textContent = r.name;
+        if (!r.passed) {
+          var pre = document.createElement('pre');
+          pre.textContent = r.detail;
+          left.appendChild(pre);
+        }
+        var badge = document.createElement('span');
+        badge.className = 'badge ' + (r.passed ? 'ok' : 'err');
+        badge.textContent = r.passed ? 'PASS' : 'FAIL';
+        row.appendChild(left);
+        row.appendChild(badge);
+        resEl.appendChild(row);
+      });
+    })();
+  </script>
+</body>
+</html>

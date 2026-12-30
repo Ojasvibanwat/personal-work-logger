@@ -1,0 +1,1077 @@
+<script>
+  (function () {
+    'use strict';
+
+    // ------------------------------------------------------------------------
+    // State
+    // ------------------------------------------------------------------------
+    var TOKEN_KEY = 'pwl_auth_token_v1';
+    var THEME_KEY = 'pwl_theme_v1';
+    var state = {
+      authToken: null,
+      dashboard: null,
+      sessions: [],
+      projects: [],
+      sessionFilter: 'ALL',
+      reportType: 'daily',
+      lastReportPayload: null,
+      timerHandle: null,
+      serverClockOffsetMs: 0,
+      currentView: 'dashboard'
+    };
+
+    // ------------------------------------------------------------------------
+    // Safe Storage & DOM / Escaping Helpers
+    // ------------------------------------------------------------------------
+    function safeGetStorage(storageObj, key) {
+      try { return storageObj.getItem(key); } catch (e) { return null; }
+    }
+    function safeSetStorage(storageObj, key, val) {
+      try { storageObj.setItem(key, val); } catch (e) {}
+    }
+    function safeRemoveStorage(storageObj, key) {
+      try { storageObj.removeItem(key); } catch (e) {}
+    }
+
+    function $(id) { return document.getElementById(id); }
+
+    function escapeHtml(str) {
+      return String(str === null || str === undefined ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatClock(totalSeconds) {
+      var sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+      var h = Math.floor(sec / 3600);
+      var m = Math.floor((sec % 3600) / 60);
+      var s = sec % 60;
+      return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    }
+
+    function showToast(msg, kind) {
+      var wrap = $('toastWrap');
+      var el = document.createElement('div');
+      el.className = 'toast' + (kind ? ' ' + kind : '');
+      el.textContent = String(msg || '');
+      wrap.appendChild(el);
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 4200);
+    }
+
+    function setBanner(id, text, kind) {
+      var el = $(id);
+      if (!el) return;
+      if (!text) {
+        el.classList.add('hidden');
+        el.textContent = '';
+        return;
+      }
+      el.className = 'banner banner-' + (kind || 'info');
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+
+    function openModal(id) { $(id).classList.remove('hidden'); }
+    function closeModal(id) { $(id).classList.add('hidden'); }
+
+    function setBusy(btn, busy, label) {
+      if (!btn) return;
+      if (busy) {
+        if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+        btn.disabled = true;
+        if (label) btn.textContent = label;
+      } else {
+        btn.disabled = false;
+        if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // google.script.run Promise Wrapper
+    // ------------------------------------------------------------------------
+    function callServer(fnName) {
+      var args = Array.prototype.slice.call(arguments, 1);
+      return new Promise(function (resolve, reject) {
+        if (!window.google || !google.script || !google.script.run) {
+          reject(new Error('Apps Script runtime is unavailable. Open this page via your deployed Web App URL.'));
+          return;
+        }
+        var runner = google.script.run
+          .withSuccessHandler(function (res) {
+            if (res && res.ok === false && res.code === 'UNAUTHORIZED') {
+              handleUnauthorized(res.error);
+              reject(new Error(res.error || 'Session expired.'));
+              return;
+            }
+            resolve(res);
+          })
+          .withFailureHandler(function (err) {
+            reject(new Error(err && err.message ? err.message : 'Server communication failed.'));
+          });
+        runner[fnName].apply(runner, args);
+      });
+    }
+
+    function handleUnauthorized(msg) {
+      stopElapsedTimer();
+      state.authToken = null;
+      safeRemoveStorage(sessionStorage, TOKEN_KEY);
+      $('appShell').classList.add('hidden');
+      $('authScreen').classList.remove('hidden');
+      setBanner('authError', msg || 'Your session expired. Please sign in again.', 'error');
+    }
+
+    // ------------------------------------------------------------------------
+    // Theme
+    // ------------------------------------------------------------------------
+    function applyTheme(theme) {
+      var t = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+      safeSetStorage(localStorage, THEME_KEY, t);
+      var btn = $('themeToggleBtn');
+      if (btn) btn.textContent = t === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+    }
+    function toggleTheme() {
+      var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    }
+
+    // ------------------------------------------------------------------------
+    // Navigation
+    // ------------------------------------------------------------------------
+    function switchView(viewName) {
+      state.currentView = viewName;
+      document.querySelectorAll('.view-section').forEach(function (sec) {
+        sec.classList.toggle('hidden', sec.id !== 'view-' + viewName);
+      });
+      document.querySelectorAll('[data-view]').forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
+      });
+      if (viewName === 'sessions') loadSessions();
+      if (viewName === 'projects') loadDashboard();
+      if (viewName === 'settings') loadSettings();
+      if (viewName === 'reports') initReportDatesIfEmpty();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+
+    // ------------------------------------------------------------------------
+    // Live Elapsed Timer
+    // ------------------------------------------------------------------------
+    function stopElapsedTimer() {
+      if (state.timerHandle) {
+        clearInterval(state.timerHandle);
+        state.timerHandle = null;
+      }
+    }
+
+    function startElapsedTimer() {
+      stopElapsedTimer();
+      function tick() {
+        var active = state.dashboard && state.dashboard.activeSession;
+        if (!active) {
+          $('kpiElapsed').textContent = 'No active timer';
+          return;
+        }
+        var startMs = new Date(active.startTimestamp).getTime();
+        var approxServerNow = Date.now() + state.serverClockOffsetMs;
+        var elapsedSec = Math.max(0, Math.floor((approxServerNow - startMs) / 1000));
+        $('kpiElapsed').textContent = formatClock(elapsedSec) + ' elapsed';
+      }
+      tick();
+      state.timerHandle = setInterval(tick, 1000);
+    }
+
+    // ------------------------------------------------------------------------
+    // Populate Project Dropdowns Safely
+    // ------------------------------------------------------------------------
+    function fillProjectSelect(selectId, includeEmptyLabel, selectedValue, includeArchived, includeUnassignedFilter) {
+      var sel = $(selectId);
+      if (!sel) return;
+      var current = selectedValue !== undefined ? String(selectedValue) : sel.value;
+      sel.innerHTML = '';
+      if (includeEmptyLabel !== null) {
+        var opt0 = document.createElement('option');
+        opt0.value = '';
+        opt0.textContent = includeEmptyLabel;
+        sel.appendChild(opt0);
+      }
+      if (includeUnassignedFilter) {
+        var optU = document.createElement('option');
+        optU.value = '__UNASSIGNED__';
+        optU.textContent = 'Unassigned only';
+        sel.appendChild(optU);
+      }
+      (state.projects || []).forEach(function (p) {
+        if (!includeArchived && p.status === 'ARCHIVED') return;
+        var opt = document.createElement('option');
+        opt.value = p.projectId;
+        opt.textContent = p.name + (p.status === 'ARCHIVED' ? ' (Archived)' : '');
+        sel.appendChild(opt);
+      });
+      sel.value = current;
+      if (sel.value !== current && sel.options.length > 0) {
+        sel.selectedIndex = 0;
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // Dashboard Rendering
+    // ------------------------------------------------------------------------
+    function loadDashboard() {
+      return callServer('getDashboardState', state.authToken)
+        .then(function (res) {
+          if (!res || !res.ok) {
+            showToast((res && res.error) || 'Failed to load dashboard.', 'error');
+            return;
+          }
+          state.dashboard = res;
+          state.projects = res.projects || [];
+          state.serverClockOffsetMs = new Date(res.serverNow).getTime() - Date.now();
+          renderDashboard(res);
+          renderProjects(state.projects);
+        })
+        .catch(function (err) {
+          showToast(err.message, 'error');
+        });
+    }
+
+    function renderDashboard(data) {
+      var appName = (data.settings && data.settings.APP_NAME) || 'Personal Work Logger';
+      $('sidebarAppName').textContent = appName;
+      $('mobileAppName').textContent = appName;
+      $('sidebarTz').textContent = data.timezone || 'Asia/Kolkata';
+      $('dashboardDateLabel').textContent = 'Today: ' + data.todayLocal + ' (' + data.timezone + ')';
+
+      $('kpiTotalTime').textContent = data.todayStats.displayTotal || '0s';
+      $('kpiSessionCount').textContent = String(data.todayStats.completedSessions || 0);
+      $('kpiOpenCount').textContent = (data.todayStats.openSessions || 0) + ' open / review';
+
+      var active = data.activeSession;
+      if (active) {
+        $('kpiSessionStatus').textContent = active.status === 'NEEDS_REVIEW' ? 'Needs Review' : 'Working';
+        $('kpiProject').textContent = active.projectName || 'Unassigned';
+        $('kpiSessionId').textContent = active.sessionId;
+        $('idleControls').classList.add('hidden');
+        $('activeControls').classList.remove('hidden');
+        $('liveIndicator').classList.toggle('hidden', active.status === 'NEEDS_REVIEW');
+        fillProjectSelect('switchProjectSelect', 'Unassigned', active.projectId || '', false, false);
+        startElapsedTimer();
+      } else {
+        $('kpiSessionStatus').textContent = 'Idle';
+        $('kpiElapsed').textContent = 'No active timer';
+        $('kpiProject').textContent = '—';
+        $('kpiSessionId').textContent = 'No open session';
+        $('idleControls').classList.remove('hidden');
+        $('activeControls').classList.add('hidden');
+        $('liveIndicator').classList.add('hidden');
+        stopElapsedTimer();
+      }
+
+      fillProjectSelect('startProjectSelect', 'Unassigned (or Default)', (data.settings && data.settings.DEFAULT_PROJECT_ID) || '', false, false);
+      fillProjectSelect('rpProject', 'All Projects', undefined, true, true);
+      fillProjectSelect('csProject', 'Unassigned', undefined, true, false);
+      fillProjectSelect('asProject', 'Unassigned', undefined, false, false);
+      fillProjectSelect('epProject', 'Unassigned', undefined, true, false);
+      fillProjectSelect('setDefaultProject', 'None (Unassigned)', (data.settings && data.settings.DEFAULT_PROJECT_ID) || '', false, false);
+
+      // NEEDS_REVIEW banner
+      var rev = data.needsReviewSessions || [];
+      var banner = $('needsReviewBanner');
+      if (rev.length > 0) {
+        banner.className = 'banner banner-warning';
+        banner.innerHTML =
+          '<div><strong>Attention:</strong> ' + escapeHtml(rev.length) +
+          ' session(s) stayed open overnight or exceeded your threshold and need review: <span class="mono">' +
+          escapeHtml(rev[0].sessionId) + '</span> (started ' + escapeHtml(rev[0].startDisplay) + ').</div>' +
+          '<button type="button" class="btn btn-secondary btn-sm" id="reviewNowBtn">Review &amp; Fix</button>';
+        banner.classList.remove('hidden');
+        $('reviewNowBtn').addEventListener('click', function () {
+          switchView('sessions');
+          setTimeout(function () { openSessionCorrectionById(rev[0].sessionId); }, 400);
+        });
+      } else {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+      }
+
+      // Timeline
+      renderTimeline(data.timeline || []);
+    }
+
+    function renderTimeline(items) {
+      var container = $('timelineContainer');
+      $('timelineCountLabel').textContent = items.length + ' event(s)';
+      if (!items.length) {
+        container.innerHTML = '<div class="empty-state">No events logged yet. Start a session or post an update above!</div>';
+        return;
+      }
+      var html = items.map(function (ev) {
+        var chClass = ev.channel === 'telegram' ? 'badge-telegram' : (ev.channel === 'system' ? 'badge-system' : 'badge-web');
+        var typeClass = ev.processingStatus === 'REJECTED' ? 'badge-danger' :
+          (ev.processingStatus === 'NEEDS_REVIEW' || ev.processingStatus === 'IGNORED' ? 'badge-review' : 'badge-closed');
+        var fixBtn = ev.parsedEventType === 'ACTIVITY'
+          ? '<button type="button" class="btn btn-ghost btn-sm" data-fix-event="' + escapeHtml(ev.eventId) + '" data-fix-proj="' + escapeHtml(ev.projectId || '') + '">Fix Project</button>'
+          : '';
+        return '<div class="timeline-item">' +
+          '<div class="timeline-meta">' +
+          '<span class="mono"><strong>' + escapeHtml(ev.localDate) + ' ' + escapeHtml(ev.localTime.slice(0, 5)) + '</strong></span>' +
+          '<span class="badge ' + chClass + '">' + escapeHtml(ev.channel) + '</span>' +
+          '<span class="badge ' + typeClass + '">' + escapeHtml(ev.parsedEventType) + '</span>' +
+          (ev.projectName ? '<span class="badge badge-project">' + escapeHtml(ev.projectName) + (ev.projectCorrected ? ' *' : '') + '</span>' : '') +
+          (ev.sessionId ? '<span class="mono small">' + escapeHtml(ev.sessionId) + '</span>' : '') +
+          fixBtn +
+          '</div>' +
+          '<div class="timeline-msg">' + escapeHtml(ev.originalMessage) + '</div>' +
+          '</div>';
+      }).join('');
+      container.innerHTML = html;
+
+      container.querySelectorAll('[data-fix-event]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          $('epEventId').value = btn.getAttribute('data-fix-event');
+          fillProjectSelect('epProject', 'Unassigned', btn.getAttribute('data-fix-proj') || '', true, false);
+          $('epReason').value = 'Reassigned project attribution';
+          openModal('eventProjectModal');
+        });
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // Sessions & Corrections
+    // ------------------------------------------------------------------------
+    function loadSessions() {
+      return callServer('getSessionsList', state.authToken, { status: state.sessionFilter, limit: 150 })
+        .then(function (res) {
+          if (!res || !res.ok) {
+            showToast((res && res.error) || 'Could not load sessions.', 'error');
+            return;
+          }
+          state.sessions = res.sessions || [];
+          renderSessionsTable(state.sessions);
+        })
+        .catch(function (err) {
+          showToast(err.message, 'error');
+        });
+    }
+
+    function renderSessionsTable(list) {
+      var tbody = $('sessionsTableBody');
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No sessions match this filter.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(function (s) {
+        var bClass = s.status === 'OPEN' ? 'badge-open' : (s.status === 'NEEDS_REVIEW' ? 'badge-review' : 'badge-closed');
+        var endDisp = s.endDateLocal ? (s.endDateLocal + ' ' + s.endTimeLocal) : '<em>Open</em>';
+        var corrBadge = (s.corrections && s.corrections.length > 0)
+          ? ' <span class="badge badge-review">Corrected ' + s.corrections.length + 'x</span>'
+          : '';
+        return '<tr>' +
+          '<td><div class="mono small"><strong>' + escapeHtml(s.startDateLocal + ' ' + s.startTimeLocal) + '</strong> → ' +
+          (s.endDateLocal ? '<span class="mono small">' + escapeHtml(s.endDateLocal + ' ' + s.endTimeLocal) + '</span>' : '<em>Open</em>') +
+          '</div><div class="mono small muted">' + escapeHtml(s.sessionId) + '</div></td>' +
+          '<td class="mono">' + escapeHtml(s.displayDuration) + '</td>' +
+          '<td><span class="badge ' + bClass + '">' + escapeHtml(s.status) + '</span></td>' +
+          '<td>' + escapeHtml(s.projectName) + '</td>' +
+          '<td>' + escapeHtml(s.notes || '—') + corrBadge + '</td>' +
+          '<td><button type="button" class="btn btn-secondary btn-sm" data-edit-session="' + escapeHtml(s.sessionId) + '">Edit / Correct</button></td>' +
+          '</tr>';
+      }).join('');
+
+      tbody.querySelectorAll('[data-edit-session]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          openSessionCorrectionById(btn.getAttribute('data-edit-session'));
+        });
+      });
+    }
+
+    function openSessionCorrectionById(sessionId) {
+      var s = (state.sessions || []).find(function (x) { return x.sessionId === sessionId; });
+      if (!s) {
+        loadSessions().then(function () {
+          var found = (state.sessions || []).find(function (x) { return x.sessionId === sessionId; });
+          if (found) populateCorrectionModal(found);
+        });
+        return;
+      }
+      populateCorrectionModal(s);
+    }
+
+    function populateCorrectionModal(s) {
+      $('csSessionId').value = s.sessionId;
+      $('csSessionMeta').textContent = 'Session ID: ' + s.sessionId + ' | Current Status: ' + s.status;
+      $('csStartDate').value = s.startDateLocal || '';
+      $('csStartTime').value = s.startTimeLocal || '';
+      $('csEndDate').value = s.endDateLocal || '';
+      $('csEndTime').value = s.endTimeLocal || '';
+      fillProjectSelect('csProject', 'Unassigned', s.projectId || '', true, false);
+      $('csStatus').value = s.status === 'NEEDS_REVIEW' && s.endDateLocal ? 'CLOSED' : s.status;
+      $('csNotes').value = s.notes || '';
+      $('csReason').value = '';
+      if (s.corrections && s.corrections.length > 0) {
+        $('csHistoryWrap').classList.remove('hidden');
+        $('csHistoryBox').textContent = JSON.stringify(s.corrections, null, 2);
+      } else {
+        $('csHistoryWrap').classList.add('hidden');
+        $('csHistoryBox').textContent = '';
+      }
+      openModal('correctModal');
+    }
+
+    // ------------------------------------------------------------------------
+    // Projects
+    // ------------------------------------------------------------------------
+    function renderProjects(list) {
+      var grid = $('projectsGrid');
+      if (!list || !list.length) {
+        grid.innerHTML = '<div class="empty-state">No projects yet. Create one above or send "Project: Name".</div>';
+        return;
+      }
+      grid.innerHTML = list.map(function (p) {
+        var isArch = p.status === 'ARCHIVED';
+        return '<div class="project-card">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">' +
+          '<h4>' + escapeHtml(p.name) + '</h4>' +
+          '<span class="badge ' + (isArch ? 'badge-closed' : 'badge-open') + '">' + escapeHtml(p.status) + '</span>' +
+          '</div>' +
+          (p.description ? '<div class="small muted">' + escapeHtml(p.description) + '</div>' : '') +
+          '<div class="small"><strong>' + escapeHtml(p.displayDuration) + '</strong> completed &middot; ' + escapeHtml(p.activityCount) + ' activity log(s)</div>' +
+          '<div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-rename-proj="' + escapeHtml(p.projectId) + '">Rename</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-toggle-proj="' + escapeHtml(p.projectId) + '" data-next-status="' + (isArch ? 'ACTIVE' : 'ARCHIVED') + '">' +
+          (isArch ? 'Restore' : 'Archive') + '</button>' +
+          '</div></div>';
+      }).join('');
+
+      grid.querySelectorAll('[data-rename-proj]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var pid = btn.getAttribute('data-rename-proj');
+          var p = (state.projects || []).find(function (x) { return x.projectId === pid; });
+          if (!p) return;
+          $('rpEditId').value = p.projectId;
+          $('rpEditName').value = p.name;
+          $('rpEditDesc').value = p.description || '';
+          openModal('renameProjectModal');
+        });
+      });
+
+      grid.querySelectorAll('[data-toggle-proj]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var pid = btn.getAttribute('data-toggle-proj');
+          var nextStatus = btn.getAttribute('data-next-status');
+          callServer('setProjectStatus', state.authToken, { projectId: pid, status: nextStatus })
+            .then(function (res) {
+              if (!res || !res.ok) return showToast((res && res.error) || 'Failed.', 'error');
+              showToast('Project marked ' + nextStatus + '.', 'success');
+              loadDashboard();
+            })
+            .catch(function (err) { showToast(err.message, 'error'); });
+        });
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // Reports & Exports
+    // ------------------------------------------------------------------------
+    function initReportDatesIfEmpty() {
+      var today = (state.dashboard && state.dashboard.todayLocal) || new Date().toISOString().slice(0, 10);
+      if (!$('rpDate').value) $('rpDate').value = today;
+      if (!$('rpMonth').value) $('rpMonth').value = today.slice(0, 7);
+      if (!$('rpEnd').value) $('rpEnd').value = today;
+      if (!$('rpStart').value) {
+        var d = new Date(today + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() - 29);
+        $('rpStart').value = d.toISOString().slice(0, 10);
+      }
+      updateReportControls();
+    }
+
+    function updateReportControls() {
+      var t = state.reportType;
+      $('rpDateWrap').classList.toggle('hidden', !(t === 'daily' || t === 'weekly'));
+      $('rpMonthWrap').classList.toggle('hidden', t !== 'monthly');
+      $('rpStartWrap').classList.toggle('hidden', !(t === 'project' || t === 'custom'));
+      $('rpEndWrap').classList.toggle('hidden', !(t === 'project' || t === 'custom'));
+      $('rpProjectWrap').classList.toggle('hidden', t !== 'project');
+    }
+
+    function generateReport() {
+      var btn = $('generateReportBtn');
+      setBusy(btn, true, 'Generating...');
+      var params = {
+        type: state.reportType,
+        date: $('rpDate').value,
+        month: $('rpMonth').value,
+        startDate: $('rpStart').value,
+        endDate: $('rpEnd').value,
+        projectId: $('rpProject').value
+      };
+      callServer('getReport', state.authToken, params)
+        .then(function (res) {
+          if (!res || !res.ok) {
+            showToast((res && res.error) || 'Failed to generate report.', 'error');
+            return;
+          }
+          state.lastReportPayload = res;
+          renderReportPreview(res);
+          showToast('Report generated.', 'success');
+        })
+        .catch(function (err) { showToast(err.message, 'error'); })
+        .finally(function () { setBusy(btn, false); });
+    }
+
+    function renderReportPreview(res) {
+      var r = res.report;
+      $('reportOutputWrap').classList.remove('hidden');
+      $('reportTitleOut').textContent = r.title;
+      $('reportMetaOut').textContent = r.timezone + ' · Generated ' + r.generatedLocal;
+
+      var html = '<div class="kpi-grid" style="margin-bottom:16px;">' +
+        '<div class="kpi-card"><div class="kpi-label">Completed Time</div><div class="kpi-value">' + escapeHtml(r.totals.displayClosedDuration) + '</div></div>' +
+        '<div class="kpi-card"><div class="kpi-label">Completed Sessions</div><div class="kpi-value">' + escapeHtml(r.totals.closedSessions) + '</div></div>' +
+        '<div class="kpi-card"><div class="kpi-label">Open / Review</div><div class="kpi-value">' + escapeHtml(r.totals.openSessions) + '</div></div>' +
+        '<div class="kpi-card"><div class="kpi-label">Logged Activities</div><div class="kpi-value">' + escapeHtml(r.totals.totalActivities) + '</div></div>' +
+        '</div>';
+
+      if (r.warnings && r.warnings.length) {
+        html += '<div class="banner banner-warning"><div><strong>Data Quality Warnings:</strong><ul style="margin:6px 0 0; padding-left:18px;">' +
+          r.warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') +
+          '</ul></div></div>';
+      }
+
+      if (r.projectBreakdown && r.projectBreakdown.length) {
+        html += '<h4>Project Breakdown (Logged Facts)</h4>';
+        html += r.projectBreakdown.map(function (pb) {
+          return '<div style="margin-bottom:10px;">' +
+            '<div style="display:flex; justify-content:space-between; font-size:0.88rem;">' +
+            '<strong>' + escapeHtml(pb.projectName) + '</strong>' +
+            '<span class="mono">' + escapeHtml(pb.displayDuration) + ' (' + escapeHtml(pb.percentOfClosed) + '%) · ' + escapeHtml(pb.sessionCount) + ' session(s)</span>' +
+            '</div>' +
+            '<div class="report-bar"><span style="width:' + Math.min(100, Math.max(0, Number(pb.percentOfClosed) || 0)) + '%"></span></div>' +
+            '</div>';
+        }).join('');
+      }
+
+      if (r.sessions && r.sessions.length) {
+        html += '<h4>Sessions &amp; Activities (Logged Facts)</h4>';
+        html += r.sessions.map(function (s, idx) {
+          var actHtml = (s.activities && s.activities.length)
+            ? '<ul class="small" style="margin:6px 0 0; padding-left:18px;">' + s.activities.map(function (a) {
+                return '<li><span class="mono">[' + escapeHtml(a.localTime.slice(0, 5)) + ']</span> ' +
+                  escapeHtml(a.description) + ' <span class="muted">(' + escapeHtml(a.projectName) + ', ' + escapeHtml(a.channel) + ')</span></li>';
+              }).join('') + '</ul>'
+            : '<div class="small muted">No activity updates logged during this session.</div>';
+          return '<div class="timeline-item" style="margin-bottom:8px;">' +
+            '<div class="timeline-meta"><strong>Session ' + (idx + 1) + ':</strong> ' +
+            '<span class="mono">' + escapeHtml(s.windowDisplay) + '</span>' +
+            '<span class="badge ' + (s.status === 'CLOSED' ? 'badge-closed' : (s.status === 'NEEDS_REVIEW' ? 'badge-review' : 'badge-open')) + '">' + escapeHtml(s.displayDuration) + '</span>' +
+            '<span class="badge badge-project">' + escapeHtml(s.projectName) + '</span></div>' +
+            (s.notes ? '<div class="small muted">Notes: ' + escapeHtml(s.notes) + '</div>' : '') +
+            actHtml + '</div>';
+        }).join('');
+      }
+
+      if (r.unassignedActivities && r.unassignedActivities.length) {
+        html += '<h4>Unassigned Activities (Outside Any Session)</h4><ul class="small">' +
+          r.unassignedActivities.map(function (a) {
+            return '<li><span class="mono">[' + escapeHtml(a.localDate + ' ' + a.localTime.slice(0, 5)) + ']</span> ' +
+              escapeHtml(a.description) + ' <span class="muted">(' + escapeHtml(a.projectName) + ', ' + escapeHtml(a.channel) + ')</span></li>';
+          }).join('') + '</ul>';
+      }
+
+      html += '<h4>Calculated Observations (From Timestamps Only)</h4><ul class="small">' +
+        (r.observations || []).map(function (o) { return '<li>' + escapeHtml(o) + '</li>'; }).join('') +
+        '</ul>';
+
+      $('reportSummaryOut').innerHTML = html;
+      $('reportMarkdownPreview').textContent = res.markdown || '';
+    }
+
+    function downloadTextFile(filename, content, mimeType) {
+      var blob = new Blob([content], { type: (mimeType || 'text/plain') + ';charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 150);
+    }
+
+    // ------------------------------------------------------------------------
+    // Settings & Diagnostics
+    // ------------------------------------------------------------------------
+    function loadSettings() {
+      callServer('getSettings', state.authToken)
+        .then(function (res) {
+          if (!res || !res.ok) return showToast((res && res.error) || 'Failed to load settings.', 'error');
+          var s = res.settings || {};
+          $('setAppName').value = s.APP_NAME || 'Personal Work Logger';
+          $('setTimezone').value = s.TIMEZONE || 'Asia/Kolkata';
+          $('setThreshold').value = s.LONG_SESSION_THRESHOLD_HOURS || 12;
+          $('setOvernight').checked = s.OVERNIGHT_REVIEW_ENABLED !== false;
+          fillProjectSelect('setDefaultProject', 'None (Unassigned)', s.DEFAULT_PROJECT_ID || '', false, false);
+          renderDiagnostics(res.diagnostics || {});
+        })
+        .catch(function (err) { showToast(err.message, 'error'); });
+    }
+
+    function renderDiagnostics(d) {
+      var rows = [
+        { label: 'Private Google Sheet Connected', ok: d.spreadsheetConfigured },
+        { label: 'Dashboard Passphrase Hash Set', ok: d.passphraseConfigured },
+        { label: 'Telegram Bot Token Set', ok: d.telegramTokenConfigured },
+        { label: 'Telegram Webhook Secret Set', ok: d.telegramWebhookSecretConfigured },
+        { label: 'Telegram User Allowlist Entries', text: String(d.telegramAllowlistCount || 0) + ' ID(s)', ok: (d.telegramAllowlistCount || 0) > 0 },
+        { label: 'Web App URL Saved (for Webhook Setup)', ok: d.webAppUrlConfigured },
+        { label: 'Login Session Lifetime', text: String(d.sessionTtlMinutes || 720) + ' minutes', ok: true }
+      ];
+      $('diagnosticsContainer').innerHTML = rows.map(function (r) {
+        return '<div class="diag-row"><span>' + escapeHtml(r.label) + '</span>' +
+          '<span class="badge ' + (r.ok ? 'badge-open' : 'badge-review') + '">' +
+          escapeHtml(r.text || (r.ok ? 'Configured' : 'Pending')) + '</span></div>';
+      }).join('');
+    }
+
+    // ------------------------------------------------------------------------
+    // Boot & Event Binding
+    // ------------------------------------------------------------------------
+    function enterApp(token) {
+      state.authToken = token;
+      safeSetStorage(sessionStorage, TOKEN_KEY, token);
+      $('authScreen').classList.add('hidden');
+      $('appShell').classList.remove('hidden');
+      switchView('dashboard');
+      loadDashboard();
+    }
+
+    function bindEvents() {
+      // Login
+      $('loginForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        setBanner('authError', '');
+        var btn = $('loginBtn');
+        var pw = $('passphraseInput').value;
+        setBusy(btn, true, 'Signing in...');
+        callServer('login', pw)
+          .then(function (res) {
+            if (!res || !res.ok) {
+              setBanner('authError', (res && res.error) || 'Sign-in failed.', 'error');
+              return;
+            }
+            $('passphraseInput').value = '';
+            enterApp(res.authToken);
+          })
+          .catch(function (err) { setBanner('authError', err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Sign out
+      function doSignOut() {
+        var tok = state.authToken;
+        stopElapsedTimer();
+        state.authToken = null;
+        safeRemoveStorage(sessionStorage, TOKEN_KEY);
+        $('appShell').classList.add('hidden');
+        $('authScreen').classList.remove('hidden');
+        if (tok) callServer('logout', tok).catch(function () {});
+        showToast('Signed out.');
+      }
+      $('signOutBtn').addEventListener('click', doSignOut);
+      $('mobileSignOutBtn').addEventListener('click', doSignOut);
+
+      // Theme
+      $('themeToggleBtn').addEventListener('click', toggleTheme);
+      $('mobileThemeBtn').addEventListener('click', toggleTheme);
+
+      // Navigation buttons
+      document.querySelectorAll('[data-view]').forEach(function (btn) {
+        btn.addEventListener('click', function () { switchView(btn.getAttribute('data-view')); });
+      });
+
+      // Close modals
+      document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
+        btn.addEventListener('click', function () { closeModal(btn.getAttribute('data-close-modal')); });
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          document.querySelectorAll('.modal-backdrop').forEach(function (m) { m.classList.add('hidden'); });
+        }
+      });
+
+      // Dashboard refresh & session controls
+      $('refreshDashBtn').addEventListener('click', loadDashboard);
+
+      $('startSessionBtn').addEventListener('click', function () {
+        var btn = $('startSessionBtn');
+        setBusy(btn, true, 'Starting...');
+        callServer('startSession', state.authToken, $('startProjectSelect').value)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to start.', 'error');
+            setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      $('endSessionBtn').addEventListener('click', function () {
+        var btn = $('endSessionBtn');
+        setBusy(btn, true, 'Ending...');
+        callServer('endSession', state.authToken, $('endNoteInput').value)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to end.', 'error');
+            $('endNoteInput').value = '';
+            setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      $('switchProjectBtn').addEventListener('click', function () {
+        var sel = $('switchProjectSelect');
+        if (!sel.value) {
+          showToast('Pick a project name to switch to, or use the Sessions tab to clear attribution.');
+          return;
+        }
+        var proj = (state.projects || []).find(function (p) { return p.projectId === sel.value; });
+        if (!proj) {
+          showToast('Selected project was not found. Please refresh.', 'error');
+          return;
+        }
+        var btn = $('switchProjectBtn');
+        setBusy(btn, true, 'Applying...');
+        callServer('submitMessage', state.authToken, 'Project: ' + proj.name)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed.', 'error');
+            setBanner('commandReplyBanner', res.reply, 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Quick chips
+      document.querySelectorAll('[data-chip]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var box = $('messageInput');
+          box.value = chip.getAttribute('data-chip');
+          box.focus();
+        });
+      });
+
+      // Message submit + Ctrl+Enter
+      $('messageInput').addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          $('messageForm').requestSubmit ? $('messageForm').requestSubmit() : $('sendMessageBtn').click();
+        }
+      });
+      $('messageForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = $('messageInput').value.trim();
+        if (!text) return;
+        var btn = $('sendMessageBtn');
+        setBusy(btn, true, 'Sending...');
+        callServer('submitMessage', state.authToken, text)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to send.', 'error');
+            $('messageInput').value = '';
+            setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Sessions
+      $('refreshSessionsBtn').addEventListener('click', loadSessions);
+      document.querySelectorAll('#sessionFilterGroup .seg-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('#sessionFilterGroup .seg-btn').forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          state.sessionFilter = btn.getAttribute('data-status');
+          loadSessions();
+        });
+      });
+
+      // Auto-select CLOSED when the user fills in an End Date/Time on an OPEN or NEEDS_REVIEW session
+      function autoCloseStatusOnEndInput() {
+        if ($('csEndDate').value && $('csEndTime').value && $('csStatus').value !== 'CLOSED') {
+          $('csStatus').value = 'CLOSED';
+        }
+      }
+      $('csEndDate').addEventListener('change', autoCloseStatusOnEndInput);
+      $('csEndTime').addEventListener('change', autoCloseStatusOnEndInput);
+
+      $('correctSessionForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var endDate = $('csEndDate').value;
+        var endTime = $('csEndTime').value;
+        if (Boolean(endDate) !== Boolean(endTime)) {
+          showToast('Please enter both End Date and End Time, or leave both blank.', 'error');
+          return;
+        }
+        var btn = $('csSaveBtn');
+        setBusy(btn, true, 'Saving...');
+        var payload = {
+          sessionId: $('csSessionId').value,
+          startDate: $('csStartDate').value,
+          startTime: $('csStartTime').value,
+          endDate: endDate || '',
+          endTime: endTime || '',
+          clearEnd: !endDate && !endTime,
+          projectId: $('csProject').value,
+          status: $('csStatus').value,
+          notes: $('csNotes').value,
+          reason: $('csReason').value
+        };
+        callServer('saveSessionCorrection', state.authToken, payload)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to save correction.', 'error');
+            closeModal('correctModal');
+            showToast('Correction saved with audit trail.', 'success');
+            loadSessions();
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      $('openAddSessionBtn').addEventListener('click', function () {
+        var today = (state.dashboard && state.dashboard.todayLocal) || new Date().toISOString().slice(0, 10);
+        $('asStartDate').value = today;
+        $('asEndDate').value = today;
+        $('asStartTime').value = '09:00';
+        $('asEndTime').value = '10:00';
+        $('asNotes').value = '';
+        $('asReason').value = 'Forgot to log session live';
+        fillProjectSelect('asProject', 'Unassigned', '', false, false);
+        openModal('addSessionModal');
+      });
+
+      $('addSessionForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('asSaveBtn');
+        setBusy(btn, true, 'Adding...');
+        var payload = {
+          startDate: $('asStartDate').value,
+          startTime: $('asStartTime').value,
+          endDate: $('asEndDate').value,
+          endTime: $('asEndTime').value,
+          projectId: $('asProject').value,
+          notes: $('asNotes').value,
+          reason: $('asReason').value
+        };
+        callServer('addManualSession', state.authToken, payload)
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to add session.', 'error');
+            closeModal('addSessionModal');
+            showToast('Manual session added with audit trail.', 'success');
+            loadSessions();
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Fix Activity Event Project
+      $('eventProjectForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('epSaveBtn');
+        setBusy(btn, true, 'Saving...');
+        callServer('updateActivityProject', state.authToken, {
+          eventId: $('epEventId').value,
+          projectId: $('epProject').value,
+          reason: $('epReason').value
+        })
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed.', 'error');
+            closeModal('eventProjectModal');
+            showToast('Project attribution corrected (audit preserved).', 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Projects
+      $('createProjectForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('createProjectBtn');
+        setBusy(btn, true, 'Creating...');
+        callServer('createProject', state.authToken, {
+          name: $('newProjectName').value,
+          description: $('newProjectDesc').value
+        })
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Could not create project.', 'error');
+            $('newProjectName').value = '';
+            $('newProjectDesc').value = '';
+            showToast('Project created.', 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      $('renameProjectForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('rpEditSaveBtn');
+        setBusy(btn, true, 'Saving...');
+        callServer('renameProject', state.authToken, {
+          projectId: $('rpEditId').value,
+          name: $('rpEditName').value,
+          description: $('rpEditDesc').value
+        })
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Rename failed.', 'error');
+            closeModal('renameProjectModal');
+            showToast('Project renamed.', 'success');
+            loadDashboard();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Reports
+      document.querySelectorAll('#reportTypeGroup .seg-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('#reportTypeGroup .seg-btn').forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          state.reportType = btn.getAttribute('data-rtype');
+          updateReportControls();
+        });
+      });
+      $('generateReportBtn').addEventListener('click', generateReport);
+
+      $('copyMarkdownBtn').addEventListener('click', function () {
+        if (!state.lastReportPayload) return;
+        var md = state.lastReportPayload.markdown || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(md).then(function () {
+            showToast('Markdown copied! Paste directly into ChatGPT, Claude, or Gemini.', 'success');
+          }).catch(function () {
+            fallbackCopy(md);
+          });
+        } else {
+          fallbackCopy(md);
+        }
+      });
+      function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Markdown copied!', 'success');
+        } catch (e) {
+          showToast('Select the preview box and press Ctrl+C to copy.', 'error');
+        }
+        document.body.removeChild(ta);
+      }
+
+      $('dlMarkdownBtn').addEventListener('click', function () {
+        if (!state.lastReportPayload) return;
+        var r = state.lastReportPayload.report;
+        downloadTextFile('work-report-' + r.type + '-' + r.startDate + '.md', state.lastReportPayload.markdown, 'text/markdown');
+      });
+      $('dlCsvBtn').addEventListener('click', function () {
+        if (!state.lastReportPayload) return;
+        var r = state.lastReportPayload.report;
+        downloadTextFile('work-report-' + r.type + '-' + r.startDate + '.csv', state.lastReportPayload.csv, 'text/csv');
+      });
+      $('dlJsonBtn').addEventListener('click', function () {
+        if (!state.lastReportPayload) return;
+        var r = state.lastReportPayload.report;
+        downloadTextFile('work-report-' + r.type + '-' + r.startDate + '.json', state.lastReportPayload.json, 'application/json');
+      });
+
+      // Settings
+      $('settingsForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('saveSettingsBtn');
+        setBusy(btn, true, 'Saving...');
+        callServer('saveSettings', state.authToken, {
+          APP_NAME: $('setAppName').value,
+          TIMEZONE: $('setTimezone').value,
+          LONG_SESSION_THRESHOLD_HOURS: Number($('setThreshold').value),
+          DEFAULT_PROJECT_ID: $('setDefaultProject').value,
+          OVERNIGHT_REVIEW_ENABLED: $('setOvernight').checked
+        })
+          .then(function (res) {
+            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to save settings.', 'error');
+            showToast('Settings saved.', 'success');
+            loadDashboard();
+            loadSettings();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); })
+          .finally(function () { setBusy(btn, false); });
+      });
+
+      // Backups
+      document.querySelectorAll('[data-backup]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var kind = btn.getAttribute('data-backup');
+          setBusy(btn, true, 'Preparing...');
+          callServer('exportBackup', state.authToken, kind)
+            .then(function (res) {
+              if (!res || !res.ok) return showToast((res && res.error) || 'Export failed.', 'error');
+              downloadTextFile(res.filename, res.content, res.mimeType);
+              showToast('Downloaded ' + res.filename, 'success');
+            })
+            .catch(function (err) { showToast(err.message, 'error'); })
+            .finally(function () { setBusy(btn, false); });
+        });
+      });
+    }
+
+    function boot() {
+      applyTheme(safeGetStorage(localStorage, THEME_KEY) || 'light');
+      bindEvents();
+
+      callServer('getPublicAppInfo')
+        .then(function (info) {
+          if (info && info.appName) {
+            $('authAppTitle').textContent = info.appName;
+          }
+          if (info && info.configured === false) {
+            setBanner('authNotice', 'Setup not complete yet: run setupDatabase() and setAppPassphrase() in the Apps Script editor (see SETUP_GUIDE.md).', 'warning');
+          }
+        })
+        .catch(function () {});
+
+      var saved = safeGetStorage(sessionStorage, TOKEN_KEY);
+      if (saved) {
+        callServer('getDashboardState', saved)
+          .then(function (res) {
+            if (res && res.ok) {
+              state.authToken = saved;
+              state.dashboard = res;
+              state.projects = res.projects || [];
+              state.serverClockOffsetMs = new Date(res.serverNow).getTime() - Date.now();
+              $('authScreen').classList.add('hidden');
+              $('appShell').classList.remove('hidden');
+              renderDashboard(res);
+              renderProjects(state.projects);
+            }
+          })
+          .catch(function () {});
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', boot);
+  })();
+</script>

@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <base target="_top" />
+  <title><?= appName ?></title>
+  <?!= include('CSS'); ?>
+</head>
+<body>
+
+  <!-- ===================== SIGN IN VIEW ===================== -->
+  <section id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polyline points="12 7 12 12 15.5 14"></polyline>
+        </svg>
+      </div>
+      <h1 id="authAppTitle"><?= appName ?></h1>
+      <p>Sign in with your private passphrase to log work sessions, review timelines, and generate AI-ready reports.</p>
+
+      <div id="authNotice" class="banner banner-warning hidden"></div>
+      <div id="authError" class="banner banner-error hidden"></div>
+
+      <form id="loginForm" autocomplete="off">
+        <div class="field">
+          <label class="field-label" for="passphraseInput">Application Passphrase</label>
+          <input id="passphraseInput" type="password" placeholder="Enter your passphrase" required minlength="1" />
+        </div>
+        <button id="loginBtn" type="submit" class="btn btn-primary btn-lg btn-block">Sign In</button>
+      </form>
+      <p class="small muted" style="margin-top:16px; margin-bottom:0;">
+        First time here? Follow <strong>SETUP_GUIDE.md</strong> to initialize your private Google Sheet and passphrase.
+      </p>
+    </div>
+  </section>
+
+  <!-- ===================== MAIN APP SHELL ===================== -->
+  <div id="appShell" class="app-shell hidden">
+
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+        </div>
+        <div>
+          <div id="sidebarAppName" class="brand-title">Personal Work Logger</div>
+          <div id="sidebarTz" class="brand-sub">Asia/Kolkata</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-btn active" data-view="dashboard">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+          Dashboard
+        </button>
+        <button class="nav-btn" data-view="sessions">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+          Sessions
+        </button>
+        <button class="nav-btn" data-view="reports">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+          Reports
+        </button>
+        <button class="nav-btn" data-view="projects">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+          Projects
+        </button>
+        <button class="nav-btn" data-view="settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"></path></svg>
+          Settings &amp; Backup
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="themeToggleBtn" class="btn btn-secondary btn-sm btn-block" type="button">Toggle Dark Mode</button>
+        <button id="signOutBtn" class="btn btn-ghost btn-sm btn-block" type="button">Sign Out</button>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="main-area">
+      <!-- Mobile Top Bar -->
+      <header class="mobile-topbar">
+        <div class="brand-title" id="mobileAppName">Personal Work Logger</div>
+        <div style="display:flex; gap:6px;">
+          <button id="mobileThemeBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Toggle theme">Theme</button>
+          <button id="mobileSignOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+        </div>
+      </header>
+
+      <main class="content">
+
+        <!-- ========== VIEW: DASHBOARD ========== -->
+        <section id="view-dashboard" class="view-section">
+          <div class="page-header">
+            <div>
+              <h2>Dashboard</h2>
+              <p id="dashboardDateLabel">Loading today's work log...</p>
+            </div>
+            <div class="header-actions">
+              <button id="refreshDashBtn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+            </div>
+          </div>
+
+          <div id="needsReviewBanner" class="banner banner-warning hidden"></div>
+          <div id="commandReplyBanner" class="banner banner-info hidden"></div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Today's Tracked Time</div>
+              <div id="kpiTotalTime" class="kpi-value">0s</div>
+              <div class="kpi-sub">Completed closed sessions</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Completed Sessions</div>
+              <div id="kpiSessionCount" class="kpi-value">0</div>
+              <div id="kpiOpenCount" class="kpi-sub">0 open right now</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Current Session</div>
+              <div id="kpiSessionStatus" class="kpi-value">Idle</div>
+              <div id="kpiElapsed" class="kpi-sub mono">No active timer</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Active Project</div>
+              <div id="kpiProject" class="kpi-value" style="font-size:1.18rem;">Unassigned</div>
+              <div id="kpiSessionId" class="kpi-sub mono">—</div>
+            </div>
+          </div>
+
+          <!-- Session Controls -->
+          <div class="card">
+            <h3 class="card-title">
+              <span>Session Controls</span>
+              <span id="liveIndicator" class="badge badge-open hidden"><span class="live-dot"></span> LIVE</span>
+            </h3>
+            <div id="idleControls" class="session-controls">
+              <div class="project-pick">
+                <label class="field-label" for="startProjectSelect">Project (optional)</label>
+                <select id="startProjectSelect"><option value="">Unassigned (or Default)</option></select>
+              </div>
+              <button id="startSessionBtn" class="btn btn-success btn-lg" type="button">Start Session</button>
+            </div>
+            <div id="activeControls" class="hidden">
+              <div class="session-controls">
+                <div class="project-pick">
+                  <label class="field-label" for="endNoteInput">Closing Note (optional)</label>
+                  <input id="endNoteInput" type="text" placeholder="Optional note when ending this session" />
+                </div>
+                <button id="endSessionBtn" class="btn btn-danger btn-lg" type="button">End Session</button>
+              </div>
+              <div class="form-row" style="margin-top:12px;">
+                <div>
+                  <label class="field-label" for="switchProjectSelect">Switch Active Project</label>
+                  <select id="switchProjectSelect"></select>
+                </div>
+                <div class="shrink">
+                  <button id="switchProjectBtn" class="btn btn-secondary" type="button">Apply Project</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Message Input Box -->
+          <div class="card">
+            <h3 class="card-title">Log Activity or Command</h3>
+            <form id="messageForm">
+              <label class="field-label" for="messageInput">Message (uses the exact same backend as Telegram)</label>
+              <textarea id="messageInput" placeholder="What are you working on? Or type a command like Start session, End session, Project: Name, /status, /summary"></textarea>
+              <div class="chip-row">
+                <button type="button" class="chip" data-chip="Start session">Start session</button>
+                <button type="button" class="chip" data-chip="End session">End session</button>
+                <button type="button" class="chip" data-chip="Project: ">Project: ...</button>
+                <button type="button" class="chip" data-chip="/status">/status</button>
+                <button type="button" class="chip" data-chip="/summary">/summary</button>
+                <button type="button" class="chip" data-chip="/help">/help</button>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span class="small muted">Tip: Press Ctrl+Enter (or Cmd+Enter) to send. Ambiguous text is saved safely as an activity.</span>
+                <button id="sendMessageBtn" class="btn btn-primary" type="submit">Send Log</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Activity Timeline -->
+          <div class="card">
+            <h3 class="card-title">
+              <span>Activity Timeline (Recent Events)</span>
+              <span class="small muted" id="timelineCountLabel">0 events</span>
+            </h3>
+            <div id="timelineContainer" class="timeline-list">
+              <div class="empty-state">No events logged yet. Start a session or post an update above!</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: SESSIONS ========== -->
+        <section id="view-sessions" class="view-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Sessions &amp; Corrections</h2>
+              <p>Review exact work windows, fix forgotten starts/ends, and inspect full audit history.</p>
+            </div>
+            <div class="header-actions">
+              <button id="openAddSessionBtn" class="btn btn-primary btn-sm" type="button">+ Add Forgotten Session</button>
+              <button id="refreshSessionsBtn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="seg-group" id="sessionFilterGroup">
+              <button type="button" class="seg-btn active" data-status="ALL">All</button>
+              <button type="button" class="seg-btn" data-status="OPEN">Open</button>
+              <button type="button" class="seg-btn" data-status="NEEDS_REVIEW">Needs Review</button>
+              <button type="button" class="seg-btn" data-status="CLOSED">Closed</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Session Window</th>
+                    <th>Duration</th>
+                    <th>Status</th>
+                    <th>Project</th>
+                    <th>Notes &amp; Audit</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="sessionsTableBody">
+                  <tr><td colspan="6" class="empty-state">Loading sessions...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: REPORTS ========== -->
+        <section id="view-reports" class="view-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>AI-Ready Reports &amp; Exports</h2>
+              <p>Factual reports built strictly from logged entries — never invented accomplishments.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="seg-group" id="reportTypeGroup">
+              <button type="button" class="seg-btn active" data-rtype="daily">Daily</button>
+              <button type="button" class="seg-btn" data-rtype="weekly">Weekly (Mon–Sun)</button>
+              <button type="button" class="seg-btn" data-rtype="monthly">Monthly</button>
+              <button type="button" class="seg-btn" data-rtype="project">Project-wise</button>
+              <button type="button" class="seg-btn" data-rtype="custom">Custom Range</button>
+            </div>
+
+            <div class="form-row">
+              <div id="rpDateWrap">
+                <label class="field-label" for="rpDate">Date</label>
+                <input id="rpDate" type="date" />
+              </div>
+              <div id="rpMonthWrap" class="hidden">
+                <label class="field-label" for="rpMonth">Month</label>
+                <input id="rpMonth" type="month" />
+              </div>
+              <div id="rpStartWrap" class="hidden">
+                <label class="field-label" for="rpStart">Start Date</label>
+                <input id="rpStart" type="date" />
+              </div>
+              <div id="rpEndWrap" class="hidden">
+                <label class="field-label" for="rpEnd">End Date</label>
+                <input id="rpEnd" type="date" />
+              </div>
+              <div id="rpProjectWrap" class="hidden">
+                <label class="field-label" for="rpProject">Project Filter</label>
+                <select id="rpProject"></select>
+              </div>
+              <div class="shrink">
+                <button id="generateReportBtn" class="btn btn-primary" type="button">Generate Report</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="reportOutputWrap" class="hidden">
+            <div class="card">
+              <h3 class="card-title">
+                <span id="reportTitleOut">Report</span>
+                <span class="small muted" id="reportMetaOut"></span>
+              </h3>
+              <div class="header-actions" style="margin-bottom:16px;">
+                <button id="copyMarkdownBtn" class="btn btn-primary btn-sm" type="button">Copy Markdown for AI</button>
+                <button id="dlMarkdownBtn" class="btn btn-secondary btn-sm" type="button">Download .md</button>
+                <button id="dlCsvBtn" class="btn btn-secondary btn-sm" type="button">Download .csv</button>
+                <button id="dlJsonBtn" class="btn btn-secondary btn-sm" type="button">Download .json</button>
+              </div>
+              <div id="reportSummaryOut"></div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">Markdown Preview (Ready to Paste into ChatGPT / Claude / Gemini)</h3>
+              <div id="reportMarkdownPreview" class="pre-box"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: PROJECTS ========== -->
+        <section id="view-projects" class="view-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Projects</h2>
+              <p>Create, rename, and review hours per project. Duplicates by case or spaces are prevented automatically.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Create New Project</h3>
+            <form id="createProjectForm" class="form-row">
+              <div>
+                <label class="field-label" for="newProjectName">Project Name</label>
+                <input id="newProjectName" type="text" placeholder="e.g. Client Portal" maxlength="80" required />
+              </div>
+              <div>
+                <label class="field-label" for="newProjectDesc">Description (optional)</label>
+                <input id="newProjectDesc" type="text" placeholder="Short note about this project" maxlength="300" />
+              </div>
+              <div class="shrink">
+                <button id="createProjectBtn" class="btn btn-primary" type="submit">Create Project</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="projectsGrid" class="project-grid">
+            <div class="empty-state">No projects yet. Create one above or send "Project: Name".</div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: SETTINGS & BACKUP ========== -->
+        <section id="view-settings" class="view-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Settings &amp; Data Backup</h2>
+              <p>Manage non-secret preferences, download full backups, and check Telegram setup status.</p>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3 class="card-title">Application Preferences</h3>
+              <form id="settingsForm">
+                <div class="field">
+                  <label class="field-label" for="setAppName">App Title</label>
+                  <input id="setAppName" type="text" maxlength="60" required />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="setTimezone">Timezone (IANA)</label>
+                  <input id="setTimezone" type="text" list="tzPresets" placeholder="Asia/Kolkata" required />
+                  <datalist id="tzPresets">
+                    <option value="Asia/Kolkata"></option>
+                    <option value="UTC"></option>
+                    <option value="Asia/Dubai"></option>
+                    <option value="Asia/Singapore"></option>
+                    <option value="Europe/London"></option>
+                    <option value="Europe/Berlin"></option>
+                    <option value="America/New_York"></option>
+                    <option value="America/Los_Angeles"></option>
+                    <option value="Australia/Sydney"></option>
+                  </datalist>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="setThreshold">Long Session Warning Threshold (hours)</label>
+                  <input id="setThreshold" type="number" min="1" max="168" step="0.5" required />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="setDefaultProject">Default Project</label>
+                  <select id="setDefaultProject"><option value="">None (Unassigned)</option></select>
+                </div>
+                <label class="check-row">
+                  <input id="setOvernight" type="checkbox" />
+                  <span>Flag open sessions that cross midnight as NEEDS_REVIEW</span>
+                </label>
+                <button id="saveSettingsBtn" class="btn btn-primary" type="submit">Save Settings</button>
+              </form>
+            </div>
+
+            <div>
+              <div class="card">
+                <h3 class="card-title">Data Backup &amp; Export</h3>
+                <p class="small muted" style="margin-top:0;">Downloads contain only your Google Sheet data tabs — never secrets or passphrases.</p>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                  <button class="btn btn-primary" type="button" data-backup="json">Download Full Backup (JSON)</button>
+                  <button class="btn btn-secondary" type="button" data-backup="events_csv">Download Events Tab (CSV)</button>
+                  <button class="btn btn-secondary" type="button" data-backup="sessions_csv">Download Sessions Tab (CSV)</button>
+                  <button class="btn btn-secondary" type="button" data-backup="projects_csv">Download Projects Tab (CSV)</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3 class="card-title">Security &amp; Integration Status</h3>
+                <p class="small muted" style="margin-top:0;">Secret values live strictly in Apps Script Script Properties and are never sent to the browser.</p>
+                <div id="diagnosticsContainer"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Install on Your Phone (Home Screen Guide)</h3>
+            <p class="small" style="margin-top:0;">
+              Because Google Apps Script serves web apps inside a secure iframe without custom root-level Service Workers,
+              a full offline PWA manifest cannot be hosted directly on Apps Script alone without external hosting.
+              You can still add this dashboard directly to your phone's home screen with zero extra cost:
+            </p>
+            <div class="two-col small">
+              <div>
+                <strong>Android (Chrome):</strong>
+                <ol style="margin:6px 0 0; padding-left:18px;">
+                  <li>Open your deployed Web App URL in Chrome.</li>
+                  <li>Tap the <strong>⋮</strong> menu in the top-right corner.</li>
+                  <li>Tap <strong>Add to Home screen</strong> → <strong>Add</strong>.</li>
+                </ol>
+              </div>
+              <div>
+                <strong>iPhone / iPad (Safari):</strong>
+                <ol style="margin:6px 0 0; padding-left:18px;">
+                  <li>Open your deployed Web App URL in Safari.</li>
+                  <li>Tap the <strong>Share</strong> icon.</li>
+                  <li>Tap <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
+                </ol>
+              </div>
+            </div>
+            <p class="small muted" style="margin-bottom:0; margin-top:10px;">
+              For the fastest mobile logging experience, connect your private Telegram bot (see <strong>SETUP_GUIDE.md</strong>).
+            </p>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Nav -->
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      <button class="mobile-nav-btn active" data-view="dashboard">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+        Home
+      </button>
+      <button class="mobile-nav-btn" data-view="sessions">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+        Sessions
+      </button>
+      <button class="mobile-nav-btn" data-view="reports">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+        Reports
+      </button>
+      <button class="mobile-nav-btn" data-view="projects">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+        Projects
+      </button>
+      <button class="mobile-nav-btn" data-view="settings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"></path></svg>
+        Settings
+      </button>
+    </nav>
+  </div>
+
+  <!-- ===================== MODAL: CORRECT SESSION ===================== -->
+  <div id="correctModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="correctModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="correctModalTitle">Correct Session</h3>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="correctModal">Close</button>
+      </div>
+      <form id="correctSessionForm">
+        <input id="csSessionId" type="hidden" />
+        <p class="small muted mono" id="csSessionMeta"></p>
+        <div class="two-col">
+          <div class="field">
+            <label class="field-label" for="csStartDate">Start Date</label>
+            <input id="csStartDate" type="date" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="csStartTime">Start Time</label>
+            <input id="csStartTime" type="time" required />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label class="field-label" for="csEndDate">End Date</label>
+            <input id="csEndDate" type="date" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="csEndTime">End Time</label>
+            <input id="csEndTime" type="time" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label class="field-label" for="csProject">Project</label>
+            <select id="csProject"></select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="csStatus">Status</label>
+            <select id="csStatus">
+              <option value="CLOSED">CLOSED</option>
+              <option value="OPEN">OPEN</option>
+              <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="csNotes">Notes</label>
+          <input id="csNotes" type="text" maxlength="1000" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="csReason">Reason for Correction (saved in audit trail)</label>
+          <input id="csReason" type="text" placeholder="e.g. Forgot to stop timer before dinner" maxlength="500" required />
+        </div>
+        <div id="csHistoryWrap" class="hidden">
+          <label class="field-label">Previous Audit History</label>
+          <div id="csHistoryBox" class="pre-box" style="max-height:130px;"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="correctModal">Cancel</button>
+          <button id="csSaveBtn" class="btn btn-primary" type="submit">Save Correction</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: ADD FORGOTTEN SESSION ===================== -->
+  <div id="addSessionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Add Forgotten Session</h3>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="addSessionModal">Close</button>
+      </div>
+      <form id="addSessionForm">
+        <div class="two-col">
+          <div class="field">
+            <label class="field-label" for="asStartDate">Start Date</label>
+            <input id="asStartDate" type="date" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="asStartTime">Start Time</label>
+            <input id="asStartTime" type="time" required />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label class="field-label" for="asEndDate">End Date</label>
+            <input id="asEndDate" type="date" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="asEndTime">End Time</label>
+            <input id="asEndTime" type="time" required />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="asProject">Project</label>
+          <select id="asProject"></select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="asNotes">Notes (optional)</label>
+          <input id="asNotes" type="text" maxlength="1000" placeholder="Summary of work performed" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="asReason">Reason (audit trail)</label>
+          <input id="asReason" type="text" value="Forgot to log session live" maxlength="500" required />
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="addSessionModal">Cancel</button>
+          <button id="asSaveBtn" class="btn btn-primary" type="submit">Add Session</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: FIX EVENT PROJECT ===================== -->
+  <div id="eventProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Update Activity Project</h3>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="eventProjectModal">Close</button>
+      </div>
+      <form id="eventProjectForm">
+        <input id="epEventId" type="hidden" />
+        <p class="small muted">The original event row remains untouched (append-only). This creates an audit correction entry.</p>
+        <div class="field">
+          <label class="field-label" for="epProject">Assign to Project</label>
+          <select id="epProject"></select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="epReason">Reason</label>
+          <input id="epReason" type="text" value="Reassigned project attribution" maxlength="500" required />
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="eventProjectModal">Cancel</button>
+          <button id="epSaveBtn" class="btn btn-primary" type="submit">Save Attribution</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: RENAME PROJECT ===================== -->
+  <div id="renameProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Rename Project</h3>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="renameProjectModal">Close</button>
+      </div>
+      <form id="renameProjectForm">
+        <input id="rpEditId" type="hidden" />
+        <div class="field">
+          <label class="field-label" for="rpEditName">Project Name</label>
+          <input id="rpEditName" type="text" maxlength="80" required />
+        </div>
+        <div class="field">
+          <label class="field-label" for="rpEditDesc">Description</label>
+          <input id="rpEditDesc" type="text" maxlength="300" />
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="renameProjectModal">Cancel</button>
+          <button id="rpEditSaveBtn" class="btn btn-primary" type="submit">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
+
+  <?!= include('JavaScript'); ?>
+</body>
+</html>
