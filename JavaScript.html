@@ -222,6 +222,16 @@
     // ------------------------------------------------------------------------
     // Dashboard Rendering
     // ------------------------------------------------------------------------
+    function applyDashboardSnapshot(snap) {
+      if (!snap || !snap.ok) return false;
+      state.dashboard = snap;
+      state.projects = snap.projects || [];
+      state.serverClockOffsetMs = new Date(snap.serverNow).getTime() - Date.now();
+      renderDashboard(snap);
+      renderProjects(state.projects);
+      return true;
+    }
+
     function loadDashboard() {
       return callServer('getDashboardState', state.authToken)
         .then(function (res) {
@@ -229,15 +239,50 @@
             showToast((res && res.error) || 'Failed to load dashboard.', 'error');
             return;
           }
-          state.dashboard = res;
-          state.projects = res.projects || [];
-          state.serverClockOffsetMs = new Date(res.serverNow).getTime() - Date.now();
-          renderDashboard(res);
-          renderProjects(state.projects);
+          applyDashboardSnapshot(res);
         })
         .catch(function (err) {
           showToast(err.message, 'error');
         });
+    }
+
+    function executeStartSession(projectId, newProjectName, busyBtn) {
+      setBusy(busyBtn, true, 'Starting...');
+      return callServer('startSession', state.authToken, projectId || '', newProjectName || '')
+        .then(function (res) {
+          if (!res || !res.ok) {
+            showToast((res && res.error) || 'Failed to start session.', 'error');
+            return;
+          }
+          closeModal('startSessionModal');
+          $('startNewProjectName').value = '';
+          setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
+          if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
+        })
+        .catch(function (err) { showToast(err.message, 'error'); })
+        .finally(function () { setBusy(busyBtn, false); });
+    }
+
+    function openStartSessionPicker() {
+      var grid = $('startModalProjectGrid');
+      var defaultPid = (state.dashboard && state.dashboard.settings && state.dashboard.settings.DEFAULT_PROJECT_ID) || '';
+      var activeProjects = (state.projects || []).filter(function (p) { return p.status !== 'ARCHIVED'; });
+      if (!activeProjects.length) {
+        grid.innerHTML = '<div class="small muted">No projects created yet — type one below or start without a project.</div>';
+      } else {
+        grid.innerHTML = activeProjects.map(function (p) {
+          var isDef = defaultPid && p.projectId === defaultPid;
+          return '<button type="button" class="proj-pick-btn' + (isDef ? ' default-pick' : '') + '" data-pick-start-proj="' + escapeHtml(p.projectId) + '">' +
+            escapeHtml(p.name) + (isDef ? ' ★' : '') + '</button>';
+        }).join('');
+        grid.querySelectorAll('[data-pick-start-proj]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            executeStartSession(b.getAttribute('data-pick-start-proj'), '', b);
+          });
+        });
+      }
+      $('startNewProjectName').value = '';
+      openModal('startSessionModal');
     }
 
     function renderDashboard(data) {
@@ -252,6 +297,7 @@
       $('kpiOpenCount').textContent = (data.todayStats.openSessions || 0) + ' open / review';
 
       var active = data.activeSession;
+      var ctxPill = $('loggingContextPill');
       if (active) {
         $('kpiSessionStatus').textContent = active.status === 'NEEDS_REVIEW' ? 'Needs Review' : 'Working';
         $('kpiProject').textContent = active.projectName || 'Unassigned';
@@ -259,6 +305,10 @@
         $('idleControls').classList.add('hidden');
         $('activeControls').classList.remove('hidden');
         $('liveIndicator').classList.toggle('hidden', active.status === 'NEEDS_REVIEW');
+        if (ctxPill) {
+          ctxPill.className = 'context-pill active';
+          ctxPill.textContent = 'Logging into: ' + (active.projectName || 'Unassigned') + ' · ' + active.sessionId;
+        }
         fillProjectSelect('switchProjectSelect', 'Unassigned', active.projectId || '', false, false);
         startElapsedTimer();
       } else {
@@ -269,6 +319,10 @@
         $('idleControls').classList.remove('hidden');
         $('activeControls').classList.add('hidden');
         $('liveIndicator').classList.add('hidden');
+        if (ctxPill) {
+          ctxPill.className = 'context-pill idle';
+          ctxPill.textContent = 'No active session — messages saved as unassigned';
+        }
         stopElapsedTimer();
       }
 
@@ -711,16 +765,23 @@
       $('refreshDashBtn').addEventListener('click', loadDashboard);
 
       $('startSessionBtn').addEventListener('click', function () {
-        var btn = $('startSessionBtn');
-        setBusy(btn, true, 'Starting...');
-        callServer('startSession', state.authToken, $('startProjectSelect').value)
-          .then(function (res) {
-            if (!res || !res.ok) return showToast((res && res.error) || 'Failed to start.', 'error');
-            setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
-            loadDashboard();
-          })
-          .catch(function (err) { showToast(err.message, 'error'); })
-          .finally(function () { setBusy(btn, false); });
+        var preselected = $('startProjectSelect').value;
+        if (preselected) {
+          executeStartSession(preselected, '', $('startSessionBtn'));
+        } else {
+          openStartSessionPicker();
+        }
+      });
+
+      $('startUnassignedBtn').addEventListener('click', function () {
+        executeStartSession('', '', $('startUnassignedBtn'));
+      });
+
+      $('startNewProjectForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var name = $('startNewProjectName').value.trim();
+        if (!name) return showToast('Please enter a project name.', 'error');
+        executeStartSession('', name, $('startNewProjectBtn'));
       });
 
       $('endSessionBtn').addEventListener('click', function () {
@@ -731,7 +792,7 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed to end.', 'error');
             $('endNoteInput').value = '';
             setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -754,7 +815,7 @@
           .then(function (res) {
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed.', 'error');
             setBanner('commandReplyBanner', res.reply, 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -787,7 +848,7 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed to send.', 'error');
             $('messageInput').value = '';
             setBanner('commandReplyBanner', res.reply, res.ignored ? 'warning' : 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -840,8 +901,8 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed to save correction.', 'error');
             closeModal('correctModal');
             showToast('Correction saved with audit trail.', 'success');
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
             loadSessions();
-            loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -877,8 +938,8 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed to add session.', 'error');
             closeModal('addSessionModal');
             showToast('Manual session added with audit trail.', 'success');
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
             loadSessions();
-            loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -898,7 +959,7 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Failed.', 'error');
             closeModal('eventProjectModal');
             showToast('Project attribution corrected (audit preserved).', 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -918,7 +979,7 @@
             $('newProjectName').value = '';
             $('newProjectDesc').value = '';
             showToast('Project created.', 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });
@@ -937,7 +998,7 @@
             if (!res || !res.ok) return showToast((res && res.error) || 'Rename failed.', 'error');
             closeModal('renameProjectModal');
             showToast('Project renamed.', 'success');
-            loadDashboard();
+            if (!applyDashboardSnapshot(res.dashboard)) loadDashboard();
           })
           .catch(function (err) { showToast(err.message, 'error'); })
           .finally(function () { setBusy(btn, false); });

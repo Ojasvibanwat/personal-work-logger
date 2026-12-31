@@ -706,6 +706,51 @@
     font-size: 0.92rem;
   }
 
+  /* Quick Project Picker Modal Buttons */
+  .proj-pick-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .proj-pick-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+  }
+  .proj-pick-btn:hover {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+  .proj-pick-btn.default-pick {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  /* Logging context pill */
+  .context-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-bottom: 10px;
+  }
+  .context-pill.active { background: var(--success-soft); color: var(--success); }
+  .context-pill.idle { background: var(--surface-2); color: var(--text-soft); border: 1px solid var(--border); }
+
   /* Responsive breakpoints */
   @media (max-width: 960px) {
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -715,12 +760,39 @@
     .sidebar { display: none; }
     .mobile-topbar { display: flex; }
     .mobile-nav { display: flex; }
-    .content { padding: 16px 14px 86px; }
+    .content { padding: 14px 12px 86px; }
+    .card { padding: 15px; }
     .toast-wrap { bottom: 78px; right: 12px; left: 12px; max-width: none; }
     .page-header h2 { font-size: 1.25rem; }
+    /* Prevents iOS Safari auto-zoom when tapping inputs */
+    input[type="text"],
+    input[type="password"],
+    input[type="date"],
+    input[type="month"],
+    input[type="time"],
+    input[type="number"],
+    select,
+    textarea { font-size: 16px; }
+    /* Responsive stacked cards for Sessions table on phones */
+    .table-wrap table thead { display: none; }
+    .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+    .table-wrap tr {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      background: var(--surface-2);
+    }
+    .table-wrap td {
+      border: none;
+      padding: 4px 0;
+    }
   }
   @media (max-width: 480px) {
-    .kpi-grid { grid-template-columns: 1fr; }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi-card { padding: 12px 13px; }
+    .kpi-value { font-size: 1.22rem; }
     .session-controls { flex-direction: column; align-items: stretch; }
+    .proj-pick-grid { grid-template-columns: 1fr; }
   }
 </style>

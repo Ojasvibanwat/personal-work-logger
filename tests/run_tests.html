@@ -621,6 +621,38 @@
         eq(readTable_('Sessions').length, 1);
       });
 
+      // Test 23: Single-trip dashboard snapshot + Telegram inline project prompt & callback_query
+      check('23. Single-trip dashboard response & Telegram inline project picker', function () {
+        var env = resetEnv('2026-12-30T04:00:00.000Z');
+        var tok = login('StrongWorkPass#2026').authToken;
+        var p = createProject(tok, { name: 'Portal' });
+        ok(p.ok && p.dashboard && p.dashboard.projects.length === 1, 'createProject must include dashboard');
+
+        // Web start with inline newProjectName returns dashboard in 1 trip
+        var st = startSession(tok, '', 'New Sprint');
+        ok(st.ok && st.dashboard && st.dashboard.activeSession.projectName === 'New Sprint');
+        var act = submitMessage(tok, 'Updated card layout');
+        ok(act.ok && act.event.ProjectId === st.session.ProjectId && act.dashboard.timeline.length >= 2);
+        var en = endSession(tok, 'Done with sprint');
+        ok(en.ok && en.dashboard && !en.dashboard.activeSession);
+
+        // Telegram /workstart with no project sends inline keyboard & callback assigns project
+        var tgStart = handleTelegramWebhook_({
+          parameter: { secret: env.props.TELEGRAM_WEBHOOK_SECRET },
+          postData: { contents: JSON.stringify({ update_id: 950, message: { from: { id: 987654321 }, chat: { id: 987654321 }, text: '/workstart' } }) }
+        });
+        eq(tgStart.status, 'PROCESSED');
+        var sentPayload = JSON.parse(_sentTelegram[_sentTelegram.length - 1].opts.payload);
+        ok(sentPayload.reply_markup && sentPayload.reply_markup.inline_keyboard, 'Inline project keyboard missing');
+
+        var cb = handleTelegramWebhook_({
+          parameter: { secret: env.props.TELEGRAM_WEBHOOK_SECRET },
+          postData: { contents: JSON.stringify({ update_id: 951, callback_query: { id: 'cb-1', from: { id: 987654321 }, message: { chat: { id: 987654321 } }, data: 'setproj:' + p.project.ProjectId } }) }
+        });
+        eq(cb.status, 'PROCESSED_CALLBACK');
+        eq(findActiveSession_(readTable_('Sessions')).ProjectId, p.project.ProjectId);
+      });
+
       // Render summary
       var passed = results.filter(function (r) { return r.passed; }).length;
       var failed = results.length - passed;

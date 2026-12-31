@@ -1,0 +1,76 @@
+name: Test & Deploy to Google Apps Script
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Run Automated Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Code.gs automated tests
+        run: node tests/run_tests.node.js
+
+  deploy:
+    name: Deploy to Google Apps Script
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+      APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+      APPS_SCRIPT_DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+    steps:
+      - name: Check deployment secrets
+        id: check
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$APPS_SCRIPT_ID" ] || [ -z "$APPS_SCRIPT_DEPLOYMENT_ID" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping auto-deploy: add CLASPRC_JSON, APPS_SCRIPT_ID, and APPS_SCRIPT_DEPLOYMENT_ID secrets to enable (see AUTO_DEPLOY_GUIDE.md)."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install @google/clasp
+        if: steps.check.outputs.configured == 'true'
+        run: npm install -g @google/clasp
+
+      - name: Write clasp credentials and script binding
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '{"scriptId":"%s","rootDir":"."}' "$APPS_SCRIPT_ID" > .clasp.json
+
+      - name: Push files to Apps Script
+        if: steps.check.outputs.configured == 'true'
+        run: clasp push --force
+
+      - name: Update existing Web App deployment (keeps same /exec URL)
+        if: steps.check.outputs.configured == 'true'
+        run: clasp deploy -i "$APPS_SCRIPT_DEPLOYMENT_ID" -d "Auto-deploy from GitHub (${GITHUB_SHA::7})"
+
+      - name: Clean up credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json

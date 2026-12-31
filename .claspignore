@@ -1,0 +1,7 @@
+# Ignore everything except the 5 Google Apps Script runtime files
+**/*
+!appsscript.json
+!Code.gs
+!Index.html
+!CSS.html
+!JavaScript.html

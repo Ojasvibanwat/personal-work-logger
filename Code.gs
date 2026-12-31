@@ -150,6 +150,10 @@ var DEFAULT_SETTINGS_DEFS = [
 // Optional test adapter hook so unit tests can run safely in memory without
 // modifying any real Google Sheet or Script Properties.
 var _TEST_ADAPTER_ = null;
+// Request-scoped Spreadsheet handle cache (avoids repeated openById RPCs per click)
+var _REQ_SS_ = null;
+var _REQ_SS_ID_ = null;
+var SCHEMA_CACHE_KEY = 'pwl_schema_verified_v1';
 
 // ----------------------------------------------------------------------------
 // 2. UTILITY, TIMEZONE & SECURITY HELPERS
@@ -502,7 +506,21 @@ function getSpreadsheet_() {
   if (!id) {
     throw new Error('SPREADSHEET_ID is not configured in Script Properties. Please run setupDatabase() first.');
   }
-  return SpreadsheetApp.openById(id);
+  if (_REQ_SS_ && _REQ_SS_ID_ === id) {
+    return _REQ_SS_;
+  }
+  _REQ_SS_ = SpreadsheetApp.openById(id);
+  _REQ_SS_ID_ = id;
+  return _REQ_SS_;
+}
+
+function invalidateSchemaCache_() {
+  _REQ_SS_ = null;
+  _REQ_SS_ID_ = null;
+  var cache = getCache_();
+  if (cache) {
+    try { cache.remove(SCHEMA_CACHE_KEY); } catch (e) {}
+  }
 }
 
 function ensureSheetWithHeaders_(ss, name, headers) {
@@ -557,6 +575,16 @@ function ensureSchema_() {
     return;
   }
 
+  // Fast path: skip repeated header & Settings RPCs when verified within the last hour
+  var cache = getCache_();
+  if (cache && !(_TEST_ADAPTER_ && _TEST_ADAPTER_.disableSchemaCache)) {
+    try {
+      if (cache.get(SCHEMA_CACHE_KEY) === '1') {
+        return;
+      }
+    } catch (e) {}
+  }
+
   var ss = getSpreadsheet_();
   ensureSheetWithHeaders_(ss, SHEET_NAMES.EVENTS, SHEET_HEADERS.Events);
   ensureSheetWithHeaders_(ss, SHEET_NAMES.SESSIONS, SHEET_HEADERS.Sessions);
@@ -580,6 +608,9 @@ function ensureSchema_() {
       }, settingsSheet);
     }
   });
+  if (cache) {
+    try { cache.put(SCHEMA_CACHE_KEY, '1', 3600); } catch (e) {}
+  }
 }
 
 function readTable_(tableName) {
@@ -1653,13 +1684,30 @@ function processMessage_(rawText, channel, optOptions) {
       });
 
       var startLocal = getLocalParts_(nowD, tz);
+      var needsProj = !chosenProjectId;
+      var activeProjectsForPrompt = needsProj
+        ? readTable_(SHEET_NAMES.PROJECTS)
+            .filter(function (p) { return (p.Status || PROJECT_STATUS.ACTIVE) === PROJECT_STATUS.ACTIVE; })
+            .slice(0, 8)
+            .map(function (p) { return { projectId: p.ProjectId, name: p.Name }; })
+        : [];
+      var startReply = 'Work session started at ' + startLocal.shortTime + ' (' + startLocal.date + ')' +
+        (chosenProjectName ? ' on project "' + chosenProjectName + '"' : '') +
+        '.';
+      if (needsProj) {
+        startReply += activeProjectsForPrompt.length > 0
+          ? ' Which project are you working on? Tap a button below or send /project Project Name.'
+          : ' Which project are you working on? Send /project Project Name (or just log updates directly).';
+      } else {
+        startReply += ' Any plain message you send now logs into this session & project automatically.';
+      }
       return {
         ok: true,
         event: startEv,
         session: newSession,
-        reply: 'Work session started at ' + startLocal.shortTime + ' (' + startLocal.date + ')' +
-          (chosenProjectName ? ' on project "' + chosenProjectName + '"' : '') +
-          '. ID: ' + newSession.SessionId
+        needsProjectPrompt: needsProj,
+        inlineProjects: activeProjectsForPrompt,
+        reply: startReply
       };
     }
 
@@ -2695,7 +2743,7 @@ function getAllowedTelegramUserIds_() {
   });
 }
 
-function sendTelegramReply_(chatId, text) {
+function sendTelegramReply_(chatId, text, optReplyMarkup) {
   var token = getProp_(PROP_KEYS.TELEGRAM_BOT_TOKEN);
   if (!token || !chatId) return { ok: false, skipped: true };
   var url = 'https://api.telegram.org/bot' + token + '/sendMessage';
@@ -2703,6 +2751,9 @@ function sendTelegramReply_(chatId, text) {
     chat_id: String(chatId),
     text: String(text || '').slice(0, 4000)
   };
+  if (optReplyMarkup) {
+    payload.reply_markup = optReplyMarkup;
+  }
   try {
     var resp = UrlFetchApp.fetch(url, {
       method: 'post',
@@ -2720,6 +2771,35 @@ function sendTelegramReply_(chatId, text) {
     console.error('Telegram send failed:', redactSecrets_(err.message));
     return { ok: false, error: redactSecrets_(err.message) };
   }
+}
+
+function answerTelegramCallback_(callbackQueryId, text) {
+  var token = getProp_(PROP_KEYS.TELEGRAM_BOT_TOKEN);
+  if (!token || !callbackQueryId) return;
+  try {
+    UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/answerCallbackQuery', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({ callback_query_id: String(callbackQueryId), text: String(text || '').slice(0, 180) }),
+      muteHttpExceptions: true
+    });
+  } catch (err) {
+    console.error('Telegram answerCallbackQuery failed:', redactSecrets_(err.message));
+  }
+}
+
+function buildProjectInlineKeyboard_(projectItems) {
+  if (!projectItems || projectItems.length === 0) return null;
+  var rows = [];
+  for (var i = 0; i < projectItems.length; i += 2) {
+    var row = [{ text: projectItems[i].name, callback_data: 'setproj:' + projectItems[i].projectId }];
+    if (i + 1 < projectItems.length) {
+      row.push({ text: projectItems[i + 1].name, callback_data: 'setproj:' + projectItems[i + 1].projectId });
+    }
+    rows.push(row);
+  }
+  rows.push([{ text: 'Keep Unassigned', callback_data: 'setproj:__UNASSIGNED__' }]);
+  return { inline_keyboard: rows };
 }
 
 function textOkResponse_(body) {
@@ -2746,6 +2826,52 @@ function handleTelegramWebhook_(e) {
   }
 
   var updateId = update.update_id !== undefined && update.update_id !== null ? String(update.update_id) : '';
+  var allowedIds = getAllowedTelegramUserIds_();
+
+  // 2B) Handle Telegram Inline Keyboard taps (e.g., choosing project after /workstart)
+  if (update.callback_query && update.callback_query.from) {
+    var cb = update.callback_query;
+    var cbSenderId = String(cb.from.id || '');
+    var cbChatId = cb.message && cb.message.chat && cb.message.chat.id !== undefined ? String(cb.message.chat.id) : '';
+    if (allowedIds.length === 0 || allowedIds.indexOf(cbSenderId) === -1) {
+      answerTelegramCallback_(cb.id, 'Unauthorized user.');
+      return { ok: false, status: 'UNAUTHORIZED_USER', senderId: cbSenderId, replySent: false };
+    }
+    var cbCache = getCache_();
+    var cbKey = updateId ? ('tg_upd_' + updateId) : '';
+    if (cbKey && cbCache && cbCache.get(cbKey)) {
+      answerTelegramCallback_(cb.id, 'Already updated.');
+      return { ok: true, status: 'DUPLICATE_CACHED', replySent: false };
+    }
+    var cbData = String(cb.data || '');
+    if (cbData.indexOf('setproj:') === 0) {
+      var chosenPid = cbData.slice('setproj:'.length);
+      if (chosenPid === '__UNASSIGNED__') {
+        answerTelegramCallback_(cb.id, 'Keeping session unassigned.');
+        if (cbKey && cbCache) { try { cbCache.put(cbKey, '1', 21600); } catch (e) {} }
+        if (cbChatId) sendTelegramReply_(cbChatId, 'Okay — keeping this session unassigned. Send updates anytime.');
+        return { ok: true, status: 'PROCESSED_CALLBACK', replySent: Boolean(cbChatId) };
+      }
+      var cbProjects = readTable_(SHEET_NAMES.PROJECTS);
+      var cbProj = cbProjects.filter(function (p) { return String(p.ProjectId) === chosenPid; })[0];
+      if (!cbProj) {
+        answerTelegramCallback_(cb.id, 'Project not found.');
+        return { ok: false, status: 'INVALID_CALLBACK_PROJECT', replySent: false };
+      }
+      var cbRes = processMessage_('/project ' + cbProj.Name, 'telegram', {
+        externalId: updateId ? ('tg:' + updateId) : '',
+        actor: 'tg:' + cbSenderId,
+        meta: { telegramUpdateId: updateId, telegramUserId: cbSenderId, via: 'inline_keyboard' }
+      });
+      if (cbKey && cbCache) { try { cbCache.put(cbKey, '1', 21600); } catch (e) {} }
+      answerTelegramCallback_(cb.id, 'Project: ' + cbProj.Name);
+      if (cbChatId && cbRes.reply) sendTelegramReply_(cbChatId, cbRes.reply);
+      return { ok: true, status: 'PROCESSED_CALLBACK', result: cbRes, replySent: Boolean(cbChatId && cbRes.reply) };
+    }
+    answerTelegramCallback_(cb.id, 'Unsupported action.');
+    return { ok: true, status: 'IGNORED_CALLBACK', replySent: false };
+  }
+
   var message = update.message || update.edited_message || null;
   if (!message || !message.from) {
     return { ok: true, status: 'IGNORED_NON_MESSAGE', replySent: false };
@@ -2753,7 +2879,6 @@ function handleTelegramWebhook_(e) {
 
   var senderId = String(message.from.id || '');
   var chatId = message.chat && message.chat.id !== undefined ? String(message.chat.id) : '';
-  var allowedIds = getAllowedTelegramUserIds_();
 
   // 3) Enforce strict numeric Telegram user ID allowlist
   if (allowedIds.length === 0 || allowedIds.indexOf(senderId) === -1) {
@@ -2818,7 +2943,10 @@ function handleTelegramWebhook_(e) {
   }
 
   if (chatId && result.reply) {
-    sendTelegramReply_(chatId, result.reply);
+    var kb = (result.needsProjectPrompt && result.inlineProjects && result.inlineProjects.length > 0)
+      ? buildProjectInlineKeyboard_(result.inlineProjects)
+      : null;
+    sendTelegramReply_(chatId, result.reply, kb);
   }
   return { ok: true, status: 'PROCESSED', result: result, replySent: Boolean(chatId && result.reply) };
 }
@@ -2854,9 +2982,7 @@ function doGet() {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
 
-function getDashboardState(authToken) {
-  try {
-    requireAuth_(authToken);
+function buildDashboardStateData_() {
     ensureSchema_();
     var nowD = nowDate_();
     var settings = getSettingsMap_();
@@ -2906,8 +3032,8 @@ function getDashboardState(authToken) {
       }
     });
 
-    // Recent timeline events (latest 100, newest first)
-    var timeline = events.slice().reverse().slice(0, 100).map(function (ev) {
+    // Recent timeline events (latest 60, newest first — fast payload for phone & laptop)
+    var timeline = events.slice().reverse().slice(0, 60).map(function (ev) {
       var local = getLocalParts_(ev.Timestamp, tz);
       var ov = eventOverrides[String(ev.EventId)];
       var effPid = ov ? ov.projectId : (ev.ProjectId || '');
@@ -2994,6 +3120,12 @@ function getDashboardState(authToken) {
       projects: projectDtos,
       timeline: timeline
     };
+}
+
+function getDashboardState(authToken) {
+  try {
+    requireAuth_(authToken);
+    return buildDashboardStateData_();
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3002,20 +3134,25 @@ function getDashboardState(authToken) {
 function submitMessage(authToken, messageText) {
   try {
     requireAuth_(authToken);
-    return processMessage_(messageText, 'web', { actor: 'web:owner' });
+    var res = processMessage_(messageText, 'web', { actor: 'web:owner' });
+    if (res && res.ok) res.dashboard = buildDashboardStateData_();
+    return res;
   } catch (err) {
     return handleApiError_(err);
   }
 }
 
-function startSession(authToken, projectId) {
+function startSession(authToken, projectId, newProjectName) {
   try {
     requireAuth_(authToken);
-    var cmd = '/workstart';
-    return processMessage_(cmd, 'web', {
+    var cleanNewName = normalizeProjectDisplayName_(newProjectName || '');
+    var cmd = cleanNewName ? ('/workstart ' + cleanNewName) : '/workstart';
+    var res = processMessage_(cmd, 'web', {
       actor: 'web:owner',
-      projectId: projectId ? String(projectId).trim() : ''
+      projectId: (!cleanNewName && projectId) ? String(projectId).trim() : ''
     });
+    if (res && res.ok) res.dashboard = buildDashboardStateData_();
+    return res;
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3024,10 +3161,12 @@ function startSession(authToken, projectId) {
 function endSession(authToken, notes) {
   try {
     requireAuth_(authToken);
-    return processMessage_('/end', 'web', {
+    var res = processMessage_('/end', 'web', {
       actor: 'web:owner',
       notes: sanitizeText_(notes || '', APP_CONFIG.MAX_NOTE_LENGTH)
     });
+    if (res && res.ok) res.dashboard = buildDashboardStateData_();
+    return res;
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3089,7 +3228,7 @@ function saveSessionCorrection(authToken, payload) {
   try {
     requireAuth_(authToken);
     var updated = correctSessionInternal_(payload || {}, 'web:owner', 'web');
-    return { ok: true, session: updated };
+    return { ok: true, session: updated, dashboard: buildDashboardStateData_() };
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3099,7 +3238,7 @@ function addManualSession(authToken, payload) {
   try {
     requireAuth_(authToken);
     var created = addManualSessionInternal_(payload || {}, 'web:owner', 'web');
-    return { ok: true, session: created };
+    return { ok: true, session: created, dashboard: buildDashboardStateData_() };
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3109,7 +3248,7 @@ function updateActivityProject(authToken, payload) {
   try {
     requireAuth_(authToken);
     var ev = correctEventProjectInternal_(payload || {}, 'web:owner', 'web');
-    return { ok: true, event: ev };
+    return { ok: true, event: ev, dashboard: buildDashboardStateData_() };
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3118,7 +3257,7 @@ function updateActivityProject(authToken, payload) {
 function createProject(authToken, payload) {
   try {
     requireAuth_(authToken);
-    return withScriptLock_(function () {
+    var result = withScriptLock_(function () {
       ensureSchema_();
       var p = payload || {};
       var res = findOrCreateProject_(p.name, p.description || '', nowDate_());
@@ -3131,6 +3270,8 @@ function createProject(authToken, payload) {
       }
       return { ok: true, project: res.project };
     });
+    if (result && result.ok) result.dashboard = buildDashboardStateData_();
+    return result;
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3139,7 +3280,7 @@ function createProject(authToken, payload) {
 function renameProject(authToken, payload) {
   try {
     requireAuth_(authToken);
-    return withScriptLock_(function () {
+    var result = withScriptLock_(function () {
       ensureSchema_();
       var p = payload || {};
       var projectId = String(p.projectId || '').trim();
@@ -3179,6 +3320,8 @@ function renameProject(authToken, payload) {
         project: { ProjectId: projectId, Name: newName, NormalizedName: newKey, Description: desc, Status: target.Status, UpdatedAt: ts }
       };
     });
+    if (result && result.ok) result.dashboard = buildDashboardStateData_();
+    return result;
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3187,7 +3330,7 @@ function renameProject(authToken, payload) {
 function setProjectStatus(authToken, payload) {
   try {
     requireAuth_(authToken);
-    return withScriptLock_(function () {
+    var result = withScriptLock_(function () {
       ensureSchema_();
       var p = payload || {};
       var projectId = String(p.projectId || '').trim();
@@ -3202,6 +3345,8 @@ function setProjectStatus(authToken, payload) {
       if (!ok) throw new Error('Project not found.');
       return { ok: true };
     });
+    if (result && result.ok) result.dashboard = buildDashboardStateData_();
+    return result;
   } catch (err) {
     return handleApiError_(err);
   }
@@ -3340,6 +3485,7 @@ function getDiagnostics(authToken) {
  * private Google Sheet inside your Drive and saves its ID automatically.
  */
 function setupDatabase() {
+  invalidateSchemaCache_();
   var existingId = getProp_(PROP_KEYS.SPREADSHEET_ID);
   if (!existingId) {
     var ss = SpreadsheetApp.create('Personal Work Logger DB');

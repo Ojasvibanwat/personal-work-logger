@@ -170,9 +170,10 @@
           <!-- Message Input Box -->
           <div class="card">
             <h3 class="card-title">Log Activity or Command</h3>
+            <div id="loggingContextPill" class="context-pill idle">No active session — messages saved as unassigned</div>
             <form id="messageForm">
-              <label class="field-label" for="messageInput">Message (uses the exact same backend as Telegram)</label>
-              <textarea id="messageInput" placeholder="What are you working on? Or type a command like Start session, End session, Project: Name, /status, /summary"></textarea>
+              <label class="field-label" for="messageInput" id="messageInputLabel">What are you working on?</label>
+              <textarea id="messageInput" placeholder="Just type your update or summary — it automatically attaches to your active session and project!"></textarea>
               <div class="chip-row">
                 <button type="button" class="chip" data-chip="Start session">Start session</button>
                 <button type="button" class="chip" data-chip="End session">End session</button>
@@ -182,7 +183,7 @@
                 <button type="button" class="chip" data-chip="/help">/help</button>
               </div>
               <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                <span class="small muted">Tip: Press Ctrl+Enter (or Cmd+Enter) to send. Ambiguous text is saved safely as an activity.</span>
+                <span class="small muted">Ctrl+Enter to send. No need to repeat the project name during a session.</span>
                 <button id="sendMessageBtn" class="btn btn-primary" type="submit">Send Log</button>
               </div>
             </form>
@@ -625,6 +626,31 @@
           <button id="rpEditSaveBtn" class="btn btn-primary" type="submit">Save Changes</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: START SESSION PROJECT PICKER ===================== -->
+  <div id="startSessionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="startSessionModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="startSessionModalTitle">Which project are you starting?</h3>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="startSessionModal">Close</button>
+      </div>
+      <p class="small muted" style="margin-top:0;">Tap a project to start immediately — everything you log next links to it automatically.</p>
+      <div id="startModalProjectGrid" class="proj-pick-grid"></div>
+      <form id="startNewProjectForm" class="form-row" style="margin-top:8px;">
+        <div>
+          <label class="field-label" for="startNewProjectName">Or start a new project</label>
+          <input id="startNewProjectName" type="text" placeholder="Type new project name..." maxlength="80" />
+        </div>
+        <div class="shrink">
+          <button id="startNewProjectBtn" class="btn btn-success" type="submit">Create &amp; Start</button>
+        </div>
+      </form>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button id="startUnassignedBtn" class="btn btn-secondary" type="button">Start Without Project</button>
+        <button class="btn btn-ghost" type="button" data-close-modal="startSessionModal">Cancel</button>
+      </div>
     </div>
   </div>
 
